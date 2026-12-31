@@ -1,0 +1,558 @@
+"""Single source of truth for RVL Liquid Glass design tokens, presets, typography, and spacing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import ctypes
+import re
+import sys
+import time
+
+from PySide6.QtGui import QColor, QFont
+
+
+# Spacing scale (px): 4, 8, 12, 16, 20, 24, 32, 40
+SPACE_4 = 4
+SPACE_8 = 8
+SPACE_12 = 12
+SPACE_16 = 16
+SPACE_20 = 20
+SPACE_24 = 24
+SPACE_32 = 32
+SPACE_40 = 40
+
+# Corner radii scale
+RADIUS_PANEL_LG = 36
+RADIUS_PANEL_MD = 30
+RADIUS_PANEL_SM = 26
+RADIUS_CARD = 20
+RADIUS_COVER = 28
+RADIUS_CONTROL = 12
+RADIUS_PILL = 999
+
+APP_STYLE_LABELS: tuple[tuple[str, str], ...] = (
+    ("windows", "Windows (Acrylic Glass)"),
+    ("ios", "iOS (Liquid Glass)"),
+)
+
+APPEARANCE_PRESET_LABELS: tuple[tuple[str, str], ...] = (
+    ("auto", "Auto (From Album Art, Default)"),
+    ("aurora", "Aurora (Magenta · Violet · Ember)"),
+    ("lagoon", "Lagoon (Cyan · Deep Blue · Mint)"),
+    ("sunset_vice", "Sunset Vice (Coral · Pink · Gold)"),
+)
+
+
+@dataclass(frozen=True)
+class VideoStyleTokens:
+    """Shared material tokens for both Windows (Acrylic/Mica) and iOS (Liquid Glass) video players."""
+
+    app_style: str  # "windows" | "ios"
+    effective_transparency: bool
+    effective_motion: bool
+    is_light: bool
+    accent: str
+    accent_secondary: str
+    # Surfaces (Qt rgba / hex)
+    menubar_bg: str
+    menubar_border: str
+    menubar_hover_bg: str
+    bar_bg: str
+    bar_bg_bot: str
+    bar_border: str
+    bar_highlight: str
+    bar_radius: int
+    btn_bg: str
+    btn_border: str
+    btn_hover_bg: str
+    btn_press_bg: str
+    chip_bg: str
+    chip_border: str
+    menu_bg: str
+    menu_bg_bot: str
+    menu_border: str
+    menu_radius: int
+    menu_hover_bg: str
+    menu_sep: str
+    dialog_bg: str
+    dialog_bg_bot: str
+    dialog_border: str
+    dialog_radius: int
+    section_bg: str
+    section_border: str
+    input_bg: str
+    input_border: str
+    tab_active_bg: str
+    slider_track: str
+    slider_fill: str
+    dwm_bar_mode: str
+    dwm_dialog_mode: str
+    shadow_rgba: str
+    text_primary: str
+    text_secondary: str
+    text_muted: str
+    solid_fallback_rgba: str
+
+
+@dataclass(frozen=True)
+class LiquidThemePalette:
+    preset_id: str
+    is_light: bool
+    reduce_transparency: bool
+    reduce_motion: bool
+    canvas_base: str
+    blobs: tuple[str, str, str, str]
+    accent: str
+    accent_secondary: str
+    text_primary: str
+    text_secondary: str
+    text_muted: str
+    # Glass material tokens (hex or rgba strings / QColor components)
+    glass_reg_top: str
+    glass_reg_mid: str
+    glass_reg_bot: str
+    glass_reg_border: str
+    glass_reg_highlight: str
+    glass_clear_bg: str
+    glass_clear_border: str
+    glass_dim_bg: str
+    glass_dim_border: str
+    solid_panel_bg: str
+    pill_active_bg: str
+    shadow_rgba: str
+
+
+_PRESET_SEEDS: dict[str, dict[str, object]] = {
+    "auto": {
+        "is_light": False,
+        "canvas_base": "#080A10",
+        "blobs": ("#1E3A5F", "#312E81", "#0F4C5C", "#1E293B"),
+        "accent": "#38BDF8",
+        "accent_secondary": "#6366F1",
+    },
+    "aurora": {
+        "is_light": False,
+        "canvas_base": "#07040F",
+        "blobs": ("#FF3D9A", "#7C3AED", "#FF8A3D", "#4C1D95"),
+        "accent": "#FF3D9A",
+        "accent_secondary": "#8B2CF5",
+    },
+    "lagoon": {
+        "is_light": False,
+        "canvas_base": "#050914",
+        "blobs": ("#22D3EE", "#1D4ED8", "#5EEAD4", "#0F172A"),
+        "accent": "#22D3EE",
+        "accent_secondary": "#1D4ED8",
+    },
+    "sunset_vice": {
+        "is_light": False,
+        "canvas_base": "#0E050C",
+        "blobs": ("#FF6B5B", "#FF3D9A", "#FBBF24", "#6D28D9"),
+        "accent": "#FF3D9A",
+        "accent_secondary": "#FF6B5B",
+    },
+    "frost": {
+        "is_light": True,
+        "canvas_base": "#EDF2FA",
+        "blobs": ("#D8B4FE", "#BAE6FD", "#FBCFE8", "#C7D2FE"),
+        "accent": "#0A84FF",
+        "accent_secondary": "#5E5CE6",
+    },
+}
+
+
+_OS_CACHE_TTL_SEC = 5.0
+_os_reduced_motion_cache: tuple[float, bool] | None = None
+_os_transparency_cache: tuple[float, bool] | None = None
+
+
+def os_prefers_reduced_motion() -> bool:
+    """Query Windows SPI_GETCLIENTAREAANIMATION (5s TTL cache) so ambient drift pauses if OS animations are off."""
+    global _os_reduced_motion_cache
+    if sys.platform != "win32":
+        return False
+    now = time.monotonic()
+    if _os_reduced_motion_cache is not None and (now - _os_reduced_motion_cache[0]) < _OS_CACHE_TTL_SEC:
+        return _os_reduced_motion_cache[1]
+    res = False
+    try:
+        anim_enabled = ctypes.c_int(1)
+        ok = ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(anim_enabled), 0)
+        if ok:
+            res = anim_enabled.value == 0
+    except Exception:
+        pass
+    _os_reduced_motion_cache = (now, res)
+    return res
+
+
+def os_prefers_transparency() -> bool:
+    """Query Windows 'Transparency effects' setting (5s TTL cache); defaults True if unavailable."""
+    global _os_transparency_cache
+    if sys.platform != "win32":
+        return True
+    now = time.monotonic()
+    if _os_transparency_cache is not None and (now - _os_transparency_cache[0]) < _OS_CACHE_TTL_SEC:
+        return _os_transparency_cache[1]
+    res = True
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "EnableTransparency")
+            res = bool(int(val) != 0)
+    except Exception:
+        pass
+    _os_transparency_cache = (now, res)
+    return res
+
+
+def resolve_video_style_tokens(
+    app_style: str = "windows",
+    *,
+    reduce_transparency: bool = False,
+    reduce_motion: bool = False,
+    is_light: bool = False,
+    backdrop: str = "mica",
+    os_transparency: bool | None = None,
+    os_reduced_motion: bool | None = None,
+) -> VideoStyleTokens:
+    """Resolve unified material tokens for Part A (Windows) and Part B (iOS Liquid Glass)."""
+    style = "ios" if str(app_style or "").strip().lower() == "ios" else "windows"
+    bd = str(backdrop or "mica").strip().lower()
+    if bd not in ("mica", "acrylic", "none"):
+        bd = "mica"
+    os_trans = os_prefers_transparency() if os_transparency is None else bool(os_transparency)
+    os_red_mot = os_prefers_reduced_motion() if os_reduced_motion is None else bool(os_reduced_motion)
+    # "Solid (No Backdrop)" forces solid opaque panels immediately alongside Reduce Transparency.
+    eff_trans = (not bool(reduce_transparency)) and os_trans and (bd != "none")
+    eff_motion = (not bool(reduce_motion)) and (not os_red_mot)
+    light = False  # RVL is dark-only
+    solid_fallback = "rgba(22, 24, 32, 244)"
+    is_acrylic = bd == "acrylic"
+
+    def ink(a: int) -> str:
+        return f"rgba(255, 255, 255, {a})"
+
+    text_primary, text_secondary, text_muted = "#FFFFFF", "#D8FFFFFF", "#9EFFFFFF"
+    shadow = "rgba(0, 0, 0, 115)"
+
+    def glass(mica_rgba: str, acrylic_rgba: str) -> str:
+        if not eff_trans:
+            return solid_fallback
+        return acrylic_rgba if is_acrylic else mica_rgba
+
+    blur_mode = "clear" if eff_trans else "none"
+
+    if style == "ios":
+        return VideoStyleTokens(
+            app_style="ios",
+            effective_transparency=eff_trans,
+            effective_motion=eff_motion,
+            is_light=light,
+            accent="#4FA3FF",
+            accent_secondary="#2563EB",
+            menubar_bg=glass("rgba(22, 24, 34, 128)", "rgba(10, 12, 16, 48)"),
+            menubar_border="rgba(255, 255, 255, 22)" if eff_trans else "rgba(255, 255, 255, 18)",
+            menubar_hover_bg=ink(26),
+            bar_bg=glass("rgba(24, 26, 36, 138)", "rgba(10, 12, 16, 68)"),
+            bar_bg_bot=glass("rgba(14, 16, 24, 152)", "rgba(6, 8, 12, 86)"),
+            bar_border="rgba(255, 255, 255, 26)" if eff_trans else "rgba(255, 255, 255, 20)",
+            bar_highlight="rgba(255, 255, 255, 38)",
+            bar_radius=30,
+            btn_bg=ink(14),
+            btn_border=ink(34),
+            btn_hover_bg=ink(30),
+            btn_press_bg=ink(10),
+            chip_bg=ink(16),
+            chip_border=ink(36),
+            menu_bg=glass("rgba(24, 26, 36, 156)", "rgba(12, 14, 18, 84)"),
+            menu_bg_bot=glass("rgba(16, 18, 26, 166)", "rgba(8, 10, 14, 96)"),
+            menu_border="rgba(255, 255, 255, 28)",
+            menu_radius=22,
+            menu_hover_bg=ink(28),
+            menu_sep=ink(24),
+            dialog_bg=glass("rgba(24, 26, 36, 194)", "rgba(14, 16, 22, 136)"),
+            dialog_bg_bot=glass("rgba(16, 18, 26, 206)", "rgba(10, 12, 16, 154)"),
+            dialog_border="rgba(255, 255, 255, 28)",
+            dialog_radius=34,
+            section_bg=ink(10),
+            section_border=ink(26),
+            input_bg=ink(12),
+            input_border=ink(30),
+            tab_active_bg=ink(26),
+            slider_track=ink(72),
+            slider_fill="#4FA3FF",
+            dwm_bar_mode=blur_mode,
+            dwm_dialog_mode=blur_mode,
+            shadow_rgba=shadow,
+            text_primary=text_primary,
+            text_secondary=text_secondary,
+            text_muted=text_muted,
+            solid_fallback_rgba=solid_fallback,
+        )
+
+    # Part A: Windows translucent panels — Mica (cool frosted slate) vs Acrylic (airy clear glass) vs Solid
+    return VideoStyleTokens(
+        app_style="windows",
+        effective_transparency=eff_trans,
+        effective_motion=eff_motion,
+        is_light=light,
+        accent="#38BDF8",
+        accent_secondary="#2563EB",
+        menubar_bg=glass("rgba(24, 26, 36, 132)", "rgba(10, 12, 16, 46)"),
+        menubar_border="rgba(255, 255, 255, 18)",
+        menubar_hover_bg=ink(22),
+        bar_bg=glass("rgba(24, 26, 36, 148)", "rgba(10, 12, 16, 72)"),
+        bar_bg_bot=glass("rgba(18, 20, 28, 158)", "rgba(8, 10, 14, 88)"),
+        bar_border="rgba(255, 255, 255, 26)",
+        bar_highlight=ink(28),
+        bar_radius=8,
+        btn_bg=ink(10),
+        btn_border=ink(24),
+        btn_hover_bg=ink(28),
+        btn_press_bg=ink(8),
+        chip_bg=ink(14),
+        chip_border=ink(32),
+        menu_bg=glass("rgba(24, 26, 36, 162)", "rgba(12, 14, 18, 86)"),
+        menu_bg_bot=glass("rgba(18, 20, 28, 172)", "rgba(8, 10, 14, 98)"),
+        menu_border=ink(28),
+        menu_radius=8,
+        menu_hover_bg=ink(24),
+        menu_sep=ink(22),
+        dialog_bg=glass("rgba(24, 26, 36, 198)", "rgba(14, 16, 22, 138)"),
+        dialog_bg_bot=glass("rgba(18, 20, 28, 210)", "rgba(10, 12, 16, 156)"),
+        dialog_border=ink(26),
+        dialog_radius=10,
+        section_bg=ink(6),
+        section_border=ink(18),
+        input_bg=ink(9),
+        input_border=ink(22),
+        tab_active_bg=ink(18),
+        slider_track=ink(56),
+        slider_fill="#38BDF8",
+        dwm_bar_mode=blur_mode,
+        dwm_dialog_mode=blur_mode,
+        shadow_rgba=shadow,
+        text_primary=text_primary,
+        text_secondary=text_secondary,
+        text_muted="#99FFFFFF",
+        solid_fallback_rgba=solid_fallback,
+    )
+
+
+def glass_ink(is_light: bool, alpha: int = 255) -> QColor:
+    """Foreground colour for strokes/text painted on glass: near-black in light mode, white in dark."""
+    a = max(0, min(255, int(alpha)))
+    return QColor(15, 17, 21, a) if is_light else QColor(255, 255, 255, a)
+
+
+def glass_ink_css(is_light: bool, alpha: int = 255) -> str:
+    c = glass_ink(is_light, alpha)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()})"
+
+
+def _pick_vivid_accent(blobs: list[str], fallback: str = "#38BDF8") -> str:
+    for hx in blobs:
+        c = QColor(hx)
+        if c.isValid() and c.saturationF() >= 0.25 and c.lightnessF() >= 0.35:
+            return c.name()
+    return fallback
+
+
+def resolve_liquid_palette(
+    preset_id: str = "auto",
+    *,
+    album_blobs: list[str] | tuple[str, ...] | None = None,
+    album_accent: str = "",
+    reduce_transparency: bool = False,
+    reduce_motion: bool = False,
+) -> LiquidThemePalette:
+    """Build complete runtime Liquid Glass palette from preset, optional album art colors & accessibility flags."""
+    pid = preset_id if preset_id in _PRESET_SEEDS else "auto"
+    seed = _PRESET_SEEDS[pid]
+    is_light = bool(seed["is_light"])
+    base = str(seed["canvas_base"])
+    default_blobs: tuple[str, str, str, str] = seed["blobs"]  # type: ignore[assignment]
+    accent = str(seed["accent"])
+    accent_sec = str(seed["accent_secondary"])
+
+    blobs = default_blobs
+    if pid == "auto":
+        if album_blobs and len(album_blobs) >= 4:
+            blobs = (str(album_blobs[0]), str(album_blobs[1]), str(album_blobs[2]), str(album_blobs[3]))
+        # Keep 'auto' foreground controls crisp white/silver (Apple Music dark glass, zero pink UI flood)
+        accent = "#FFFFFF"
+        accent_sec = "#CBD5E1"
+
+    eff_reduce_motion = bool(reduce_motion or os_prefers_reduced_motion())
+
+    if is_light:
+        return LiquidThemePalette(
+            preset_id=pid,
+            is_light=True,
+            reduce_transparency=bool(reduce_transparency),
+            reduce_motion=eff_reduce_motion,
+            canvas_base=base,
+            blobs=blobs,
+            accent=accent,
+            accent_secondary=accent_sec,
+            text_primary="#111827",
+            text_secondary="#374151",
+            text_muted="#4B5563",
+            glass_reg_top="rgba(255, 255, 255, 218)" if reduce_transparency else "rgba(255, 255, 255, 148)",
+            glass_reg_mid="rgba(248, 250, 252, 232)" if reduce_transparency else "rgba(255, 255, 255, 118)",
+            glass_reg_bot="rgba(244, 246, 251, 244)" if reduce_transparency else "rgba(255, 255, 255, 132)",
+            glass_reg_border="rgba(17, 24, 39, 30)",
+            glass_reg_highlight="rgba(255, 255, 255, 215)",
+            glass_clear_bg="rgba(255, 255, 255, 195)" if reduce_transparency else "rgba(255, 255, 255, 106)",
+            glass_clear_border="rgba(17, 24, 39, 24)",
+            glass_dim_bg="rgba(248, 250, 252, 242)" if reduce_transparency else "rgba(248, 250, 252, 168)",
+            glass_dim_border="rgba(17, 24, 39, 36)",
+            solid_panel_bg="#F4F6FB",
+            pill_active_bg="rgba(10, 132, 255, 34)",
+            shadow_rgba="rgba(15, 23, 42, 42)",
+        )
+
+    return LiquidThemePalette(
+        preset_id=pid,
+        is_light=False,
+        reduce_transparency=bool(reduce_transparency),
+        reduce_motion=eff_reduce_motion,
+        canvas_base=base,
+        blobs=blobs,
+        accent=accent,
+        accent_secondary=accent_sec,
+        text_primary="#FFFFFF",
+        text_secondary="#D2FFFFFF",
+        text_muted="#A6FFFFFF",
+        glass_reg_top="#141620" if reduce_transparency else "rgba(255, 255, 255, 16)",
+        glass_reg_mid="#141620" if reduce_transparency else "rgba(255, 255, 255, 6)",
+        glass_reg_bot="#141620" if reduce_transparency else "rgba(255, 255, 255, 10)",
+        glass_reg_border="rgba(255, 255, 255, 34)",
+        glass_reg_highlight="rgba(255, 255, 255, 76)",
+        glass_clear_bg="#181B28" if reduce_transparency else "rgba(255, 255, 255, 12)",
+        glass_clear_border="rgba(255, 255, 255, 36)",
+        glass_dim_bg="rgba(12, 14, 22, 214)" if reduce_transparency else "rgba(12, 14, 22, 118)",
+        glass_dim_border="rgba(255, 255, 255, 44)",
+        solid_panel_bg="#141620",
+        pill_active_bg="rgba(255, 255, 255, 46)",
+        shadow_rgba="rgba(0, 0, 0, 92)",
+    )
+
+
+def ui_font(
+    pixel_size: int = 13,
+    weight: QFont.Weight | int = QFont.Weight.Normal,
+    *,
+    tight_tracking: bool = False,
+    tabular: bool = False,
+) -> QFont:
+    """Create crisp geometric sans QFont matching Inter / SF Pro / Segoe UI Variable."""
+    f = QFont()
+    f.setFamilies(["Inter", "SF Pro Display", "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI"])
+    f.setPixelSize(max(9, int(pixel_size)))
+    w_enum = weight if isinstance(weight, QFont.Weight) else QFont.Weight(int(weight))
+    f.setWeight(w_enum)
+    if tight_tracking:
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 97.0)
+    if tabular:
+        f.setStyleHint(QFont.StyleHint.SansSerif)
+    return f
+
+
+_FEAT_RE = re.compile(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\s+([^\)\]]+)[\)\]]", re.IGNORECASE)
+_FROM_RE = re.compile(r"\s*[\(\[]\s*(?:from\s+[\"']?([^\"'\)\]]+)[\"']?|original\s+score[^)\]]*)[\)\]]", re.IGNORECASE)
+
+
+def _dedup_artist_list(parts: list[str]) -> str:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for p in parts:
+        for raw_tok in re.split(r"\s*(?:,|;|/|&amp;|&|\band\b)\s*", p or "", flags=re.IGNORECASE):
+            tok = raw_tok.strip()
+            if not tok:
+                continue
+            key = tok.lower()
+            if key not in seen:
+                seen.add(key)
+                tokens.append(tok)
+    return ", ".join(tokens)
+
+
+_VID_EXT_RE = re.compile(r"\.(?:mkv|mp4|avi|mov|wmv|flv|webm|m4v|ts|m2ts|mpg|mpeg)$", re.IGNORECASE)
+_VID_NOISE_RE = re.compile(
+    r"(?:\b(?:2160p|1440p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dovi|sdr|web[\-\s]?dl|webrip|bluray|bdrip|remux|"
+    r"hevc|x265|x264|h\.?265|h\.?264|av1|10bit|8bit|dts[\-\s]?hd|truehd|atmos|eac3|ac3|ddp?\s*5\.1|aac|flac|"
+    r"proper|repack|extended|unrated|directors?\.?cut|multi|dual)\b)",
+    re.IGNORECASE,
+)
+
+
+def clean_video_title(raw_title: str, fallback: str = "Untitled Video") -> str:
+    """Strip extension, underscores/dots, resolution/release tags from a video filename or metadata title."""
+    txt = (raw_title or "").strip()
+    if not txt:
+        return fallback
+    txt = _VID_EXT_RE.sub("", txt)
+    txt = re.sub(r"[\[\(][^\]\)]*(?:2160p|1440p|1080p|720p|480p|4k|hdr|web[\-\s]?dl|bluray|x265|x264|hevc|remux)[^\]\)]*[\]\)]", " ", txt, flags=re.IGNORECASE)
+    # Extract trailing release year cleanly without breaking e.g. 'Blade Runner 2049'
+    txt = re.sub(r"[._]+", " ", txt)
+    year_m = re.search(r"\s+\(?((?:19|20)\d{2})\)?(?:\s+|$)", txt)
+    if year_m and _VID_NOISE_RE.search(txt[year_m.end():]):
+        txt = txt[:year_m.start()]
+    else:
+        txt = _VID_NOISE_RE.split(txt, maxsplit=1)[0]
+    txt = re.sub(r"[\-\s]+$", "", re.sub(r"\s+", " ", txt)).strip()
+    return txt or fallback
+
+
+def short_codec_name(raw_codec: str) -> str:
+    """Turn verbose libmpv/FFmpeg codec description into clean concise name (e.g. 'FLAC')."""
+    txt = (raw_codec or "").strip()
+    if not txt:
+        return "AUDIO"
+    if "(" in txt:
+        txt = txt.split("(", 1)[0].strip()
+    return (txt.split()[0] if txt else "AUDIO").upper()
+
+
+def split_song_title_and_subtitle(
+    raw_title: str,
+    raw_artist: str,
+    raw_album: str = "",
+    raw_date: str = "",
+) -> tuple[str, str, str]:
+    """Return clean (song_title, deduplicated_artists, album_year) without trailing (feat...)/[From...]."""
+    title = (raw_title or "").strip()
+    artists = (raw_artist or "").strip()
+    album = (raw_album or "").strip()
+
+    feats = _FEAT_RE.findall(title)
+    clean_title = _FEAT_RE.sub("", title)
+    froms = [f.strip() for f in _FROM_RE.findall(clean_title) if f and f.strip()]
+    clean_title = _FROM_RE.sub("", clean_title).strip(" -–—")
+    if not clean_title:
+        clean_title = title or "Unknown Title"
+
+    merged_artists = _dedup_artist_list([artists, *feats]) if (artists or feats) else ""
+    if not merged_artists and " - " in clean_title:
+        lhs, rhs = clean_title.split(" - ", 1)
+        if lhs.strip() and rhs.strip():
+            clean_title = lhs.strip()
+            merged_artists = rhs.strip()
+
+    if froms and not album:
+        album = froms[0]
+
+    year = (raw_date or "").strip()[:4]
+    album_line = album
+    if album_line and year and year not in album_line:
+        album_line = f"{album_line} · {year}"
+    elif not album_line and year:
+        album_line = year
+
+    return clean_title, merged_artists or "Unknown Artist", album_line

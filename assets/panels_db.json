@@ -1,0 +1,115 @@
+{
+  "_comment": "Verified offline panel database keyed by EDID PnP ID (3-letter Mfg + 4-hex ProductCode). Specs sourced from Panelook & LaptopMedia datasheets. Unknown panels fall back automatically to EDID/DXGI measurements and conservative LCD heuristics.",
+  "panels": {
+    "LGD062F": {
+      "model": "LG Display LP156WFC-SPE3",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 800,
+      "srgb_pct": 63,
+      "dci_p3_pct": 46,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 60 Hz a-Si IPS LCD, 45% NTSC, 6-bit+FRC"
+    },
+    "LGD05E5": {
+      "model": "LG Display LP156WFC-SPD1/SPD3",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 700,
+      "srgb_pct": 64,
+      "dci_p3_pct": 46,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 60 Hz IPS LCD, 45% NTSC"
+    },
+    "BOE094D": {
+      "model": "BOE NV156FHM-NX5",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 800,
+      "srgb_pct": 64,
+      "dci_p3_pct": 48,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 144 Hz IPS/ADS LCD"
+    },
+    "BOE0747": {
+      "model": "BOE NV156FHM-N61",
+      "panel_class": "ips_standard",
+      "peak_nits": 300,
+      "contrast_ratio": 800,
+      "srgb_pct": 95,
+      "dci_p3_pct": 70,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 60 Hz IPS/HADS LCD, 72% NTSC"
+    },
+    "AUOAF90": {
+      "model": "AUO B156HAN08.4",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 800,
+      "srgb_pct": 53,
+      "dci_p3_pct": 40,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 144 Hz AHVA/IPS LCD"
+    },
+    "AUO61ED": {
+      "model": "AUO B156HAN06.1",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 700,
+      "srgb_pct": 65,
+      "dci_p3_pct": 47,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 60 Hz AHVA/IPS LCD, 47% NTSC"
+    },
+    "CMN15F5": {
+      "model": "Innolux N156HGA-EA3",
+      "panel_class": "ips_budget",
+      "peak_nits": 220,
+      "contrast_ratio": 500,
+      "srgb_pct": 53,
+      "dci_p3_pct": 39,
+      "bits_per_color": 6,
+      "hdr_capable": false,
+      "notes": "15.6-inch FHD 60 Hz TN LCD, 45% NTSC"
+    },
+    "SDC4154": {
+      "model": "Samsung ATNA40YK04-0",
+      "panel_class": "oled",
+      "peak_nits": 400,
+      "contrast_ratio": -1,
+      "srgb_pct": 100,
+      "dci_p3_pct": 100,
+      "bits_per_color": 10,
+      "hdr_capable": true,
+      "notes": "14.0-inch 2880x1800 OLED, infinite contrast, 100% DCI-P3"
+    },
+    "SDC416D": {
+      "model": "Samsung ATNA45AF01-0",
+      "panel_class": "oled",
+      "peak_nits": 400,
+      "contrast_ratio": -1,
+      "srgb_pct": 100,
+      "dci_p3_pct": 100,
+      "bits_per_color": 10,
+      "hdr_capable": true,
+      "notes": "14.5-inch 2880x1800 120 Hz OLED, infinite contrast, 100% DCI-P3"
+    },
+    "SDC4171": {
+      "model": "Samsung ATNA40YK07-0/1",
+      "panel_class": "oled",
+      "peak_nits": 380,
+      "contrast_ratio": -1,
+      "srgb_pct": 100,
+      "dci_p3_pct": 100,
+      "bits_per_color": 10,
+      "hdr_capable": true,
+      "notes": "14.0-inch 2880x1800 90 Hz OLED, infinite contrast, 100% DCI-P3"
+    }
+  }
+}
