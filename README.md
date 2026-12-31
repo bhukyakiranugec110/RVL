@@ -4,11 +4,11 @@ A high-fidelity, strictly offline **Windows 10/11** desktop media player built w
 
 ## Download
 
-- **[Download RVL v0.6.11 (`RVL-Setup.exe`, 282.7 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe)** — standalone installer (full offline AI runtime bundled; optional AI pack selector during setup with skip option)
+- **[Download RVL v0.6.12 (`RVL-Setup.exe`, 276.1 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe)** — standalone installer (full offline AI runtime bundled; optional AI pack selector during setup with skip option)
 - **[All Releases & Checksums (`SHA256SUMS.txt`)](https://github.com/bhukyakiranugec110/RVL/releases)**
 - **[Offline AI Packs Download & Integration Guide (`docs/AI_PACKS.md`)](docs/AI_PACKS.md)**
 - **Platform:** Windows 10 / 11 (64-bit)
-- **SHA-256 (`v0.6.11 RVL-Setup.exe`):** `e1f6c1f1f8cb587e61b8682a9132231636b32f874a10aaa47260dc4c94946656`
+- **SHA-256 (`v0.6.12 RVL-Setup.exe`):** `e6ba897e3bc164ab0c797e601159163291c56eb0af559908f1cbfdd655960d17`
 
 > **Note:** `RVL-Setup.exe` is an unsigned self-contained installer — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
 
@@ -22,7 +22,7 @@ Have feedback, a bug report, or a feature request?
 
 ## RVL vs VLC Comparison
 
-| Feature / Aspect | RVL (`v0.6.11`) | VLC (`3.x`) |
+| Feature / Aspect | RVL (`v0.6.12`) | VLC (`3.x`) |
 | --- | --- | --- |
 | **Rendering & HDR Engine** | 🟢 `libmpv` + `libplacebo` (`gpu-next`, D3D11/Vulkan), native HDR10/HLG/DV passthrough & calibrated tone-mapping | Basic HDR support; noticeably dimmer/flatter HDR tone-mapping |
 | **Auto Display Profiling** | 🟢 Reads EDID + DisplayConfig ACI2 + DXGI + offline `panels_db.json` (10 verified panels, auto gamut/nits/contrast/WCG detection) | None (manual only) |
@@ -40,8 +40,9 @@ Have feedback, a bug report, or a feature request?
 | **Built-in Media Tools** | 🟢 Trim (`I`/`O`), Convert Queue (NVENC/QSV/AMF), Extract Audio, Frame Compare (`PSNR`/`SSIM`), Screen/Webcam Recording | Basic Convert/Stream & Record |
 | **Library & Seek Previews** | 🟢 SQLite library, watched folders, favorites, Continue Watching, hover keyframe/sprite thumbnails | Basic media library; no hover seek thumbnails |
 | **UI & Windows 11 Integration** | 🟢 Dark Windows 11 Acrylic/Mica glass + optional iOS Liquid Glass video style, **solid opaque stacked popups/dialogs**, SMTC, Taskbar progress & buttons, Jump Lists, Touch Mode | Classic Win32 UI |
-| **Privacy** | 🟢 100% offline by design (no telemetry, no network playback; online subtitle searches/API run only when you click) | Offline by default (optional network/metadata fetches) |
-| **App Size (Installed)** | `697.2 MB` (`282.7 MB` installer; full AI runtime included, models optional) | 🟢 `~160–180 MB` |
+| **In-App Updates** | 🟢 Opt-in **Help → Check for Updates...** (GitHub Releases + mandatory SHA-256 check + silent in-place restart; auto-check off by default) | Built-in updater (prompted periodically) |
+| **Privacy** | 🟢 100% offline by design (no telemetry, no network playback; update checks & online subtitle searches run only when you click or opt in) | Offline by default (optional network/metadata fetches) |
+| **App Size (Installed)** | `697.2 MB` (`276.1 MB` installer; full AI runtime included, models optional) | 🟢 `~160–180 MB` |
 | **Cold Launch / Idle RAM** | `2.43 s` cold launch / `109.3 MB` idle RAM | 🟢 Faster (~0.3–0.5 s) / lower RAM |
 | **Streaming & Casting** | None (offline-only by design) | 🟢 HTTP/RTSP/HLS/Chromecast/DLNA |
 | **DVD / Blu-ray Interactive Menus** | Not supported (direct title playback only) | 🟢 Full DVD & basic Blu-ray menu support |

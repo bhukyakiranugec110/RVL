@@ -7,7 +7,7 @@
   <Identity
     Name="RVLContributors.RVL"
     Publisher="CN=RVLContributors"
-    Version="0.6.11.0"
+    Version="0.6.12.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>RVL</DisplayName>

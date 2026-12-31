@@ -670,6 +670,7 @@ class InterfaceConfig:
     apply_startup_defaults: bool = True
     ask_default_player: bool = False
     start_fullscreen: bool = True
+    auto_check_updates: bool = False
     startup_defaults: dict[str, Any] = field(default_factory=dict)
     recent_files: list[str] = field(default_factory=list)
 
@@ -978,6 +979,7 @@ class AppConfig:
         cfg.interface.apply_startup_defaults = bool(getattr(cfg.interface, "apply_startup_defaults", True))
         cfg.interface.ask_default_player = bool(getattr(cfg.interface, "ask_default_player", False))
         cfg.interface.start_fullscreen = bool(getattr(cfg.interface, "start_fullscreen", True))
+        cfg.interface.auto_check_updates = bool(getattr(cfg.interface, "auto_check_updates", False))
         if not isinstance(getattr(cfg.interface, "startup_defaults", None), dict):
             cfg.interface.startup_defaults = {}
         cfg.audio.comp_rms_peak = max(0.0, min(1.0, float(cfg.audio.comp_rms_peak)))

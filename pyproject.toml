@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rvl"
-version = "0.6.11"
+version = "0.6.12"
 description = "RVL — High-fidelity offline Windows media player powered by libmpv, libplacebo, and FFmpeg"
 readme = "README.md"
 requires-python = ">=3.12"

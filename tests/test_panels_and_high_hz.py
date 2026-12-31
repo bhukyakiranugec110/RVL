@@ -20,7 +20,7 @@ from rvl.ui.tokens import hz_frame_interval_ms
 
 
 def test_version_and_tiered_panel_catalog_integrity() -> None:
-    assert __version__ == "0.6.11"
+    assert __version__ == "0.6.12"
     root = Path(__file__).resolve().parents[1]
     panels_dir = root / "panels"
     idx = json.loads((panels_dir / "index.json").read_text(encoding="utf-8"))

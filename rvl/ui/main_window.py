@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -251,6 +252,8 @@ class MainWindow(QMainWindow):
         self._quick_eq_backing: Any = None
         self._tools_dialog: Any = None
         self._ai_dialog: Any = None
+        self._update_dialog: Any = None
+        self._startup_update_worker: Any = None
         self._touch_drag_origin: tuple[int, int] | None = None
         self._audio_detail_gen: int = 0
         self._audio_analysis_started_for: tuple[int, str] | None = None
@@ -380,6 +383,17 @@ class MainWindow(QMainWindow):
         self._sleep_timer = QTimer(self)
         self._sleep_timer.setInterval(1000)
         self._sleep_timer.timeout.connect(self._on_sleep_timer_tick)
+
+        self._update_check_timer = QTimer(self)
+        self._update_check_timer.setSingleShot(True)
+        self._update_check_timer.setInterval(2500)
+        self._update_check_timer.timeout.connect(self._maybe_auto_check_updates)
+        if (
+            self.config.interface.auto_check_updates
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+        ):
+            self._update_check_timer.start(2500)
 
         self._thumb_btn_timer.start(120)
 
@@ -1050,7 +1064,7 @@ class MainWindow(QMainWindow):
         # Help
         m_help = mb.addMenu("&Help")
         m_help.addAction("HDR & Formats Guide", self._show_hdr_guide)
-        m_help.addAction("Check for Updates (Opens Releases Page)...", self._open_releases_page)
+        m_help.addAction("Check for Updates...", self.open_update_dialog)
         m_help.addAction("About RVL...", self.open_about_dialog)
 
         # Enable true per-pixel translucency + Acrylic blur on every QMenu & submenu before first show
@@ -4774,6 +4788,53 @@ class MainWindow(QMainWindow):
         )
         dlg.exec()
 
+    def open_update_dialog(self, initial_info: Any = None) -> None:
+        from rvl.ui.dialogs.update_dialog import UpdateDialog
+
+        if self._update_dialog is None:
+            dlg = UpdateDialog(
+                self.config,
+                self.store,
+                self,
+                initial_info=initial_info,
+                auto_check=(initial_info is None),
+            )
+            dlg.restart_for_update.connect(self.close)
+            self._update_dialog = dlg
+        else:
+            if initial_info is not None:
+                self._update_dialog._apply_release_info(initial_info)
+            else:
+                self._update_dialog.start_check()
+        self._update_dialog.show()
+        self._update_dialog.raise_()
+        self._update_dialog.activateWindow()
+
+    def _maybe_auto_check_updates(self) -> None:
+        if (
+            self._is_closing
+            or not self.config.interface.auto_check_updates
+            or os.environ.get("PYTEST_CURRENT_TEST")
+            or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        ):
+            return
+        from rvl.engine.updater import UpdateCheckWorker
+
+        worker = UpdateCheckWorker()
+        self._startup_update_worker = worker
+        worker.signals.finished.connect(self._on_startup_update_check_finished)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_startup_update_check_finished(self, info: Any, err: str) -> None:
+        self._startup_update_worker = None
+        if self._is_closing or err or info is None:
+            return
+        from rvl import __version__
+        from rvl.engine.updater import is_newer_version
+
+        if is_newer_version(info.version, __version__):
+            self.open_update_dialog(initial_info=info)
+
     def _open_releases_page(self) -> None:
         QDesktopServices.openUrl(QUrl("https://github.com/bhukyakiranugec110/RVL/releases"))
 
@@ -4818,6 +4879,7 @@ class MainWindow(QMainWindow):
         self._ios_hide_timer.stop()
         self._fs_hide_timer.stop()
         self._sleep_timer.stop()
+        self._update_check_timer.stop()
         self.video_surface._click_timer.stop()
         self.video_surface._resize_coalesce_timer.stop()
         self.touch_ctrl_audio._tap_timer.stop()
@@ -4845,7 +4907,7 @@ class MainWindow(QMainWindow):
             self._active_ios_popup.hide()
         self.pip_controls.hide()
         self.music_mini_card.hide()
-        for dlg in (self._effects_dialog, self._quick_effects, self._quick_eq_backing, self._tools_dialog, self._ai_dialog):
+        for dlg in (self._effects_dialog, self._quick_effects, self._quick_eq_backing, self._tools_dialog, self._ai_dialog, self._update_dialog):
             if dlg is not None:
                 try:
                     dlg.hide()
@@ -4870,7 +4932,7 @@ class MainWindow(QMainWindow):
             ov.close()
         self.pip_controls.close()
         self.music_mini_card.close()
-        for dlg in (self._effects_dialog, self._quick_effects, self._quick_eq_backing, self._tools_dialog, self._ai_dialog):
+        for dlg in (self._effects_dialog, self._quick_effects, self._quick_eq_backing, self._tools_dialog, self._ai_dialog, self._update_dialog):
             if dlg is not None:
                 try:
                     if hasattr(dlg, "dispose"):
@@ -4881,6 +4943,7 @@ class MainWindow(QMainWindow):
                     pass
         self._quick_eq_backing = None
         self._quick_effects = None
+        self._update_dialog = None
         self.toast.close()
         set_sleep_inhibition(False, False)
         self._native_filter.unregister_media_hotkeys()
