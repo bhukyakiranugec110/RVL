@@ -4,13 +4,13 @@ A high-fidelity, strictly offline **Windows 10/11** desktop media player built w
 
 ## Download
 
-- **[Download RVL v0.6.2 (`update.exe`, 282.5 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/update.exe)** — direct download (always points to the latest release; full offline AI runtime bundled)
+- **[Download RVL v0.6.7 (`RVL-Setup.exe`, 282.7 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe)** — standalone installer (full offline AI runtime bundled; optional AI pack selector during setup with skip option)
 - **[All Releases & Checksums (`SHA256SUMS.txt`)](https://github.com/bhukyakiranugec110/RVL/releases)**
 - **[Offline AI Packs Download & Integration Guide (`docs/AI_PACKS.md`)](docs/AI_PACKS.md)**
 - **Platform:** Windows 10 / 11 (64-bit)
-- **SHA-256 (`v0.6.2 update.exe`):** `b7757c9dc4d5ee83ef21541676da2b7782f6745115f0da7ab785056bb9d4921d`
+- **SHA-256 (`v0.6.7 RVL-Setup.exe`):** `4dc988a8b8584383e850e139656654d8eee08f94b68bab3802a39b690ae103d7`
 
-> **Note:** `update.exe` is an unsigned self-contained updater — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
+> **Note:** `RVL-Setup.exe` is an unsigned self-contained installer — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
 
 ## Feedback & Bug Reports
 
@@ -22,7 +22,7 @@ Have feedback, a bug report, or a feature request?
 
 ## RVL vs VLC Comparison
 
-| Feature / Aspect | RVL (`v0.6.2`) | VLC (`3.x`) |
+| Feature / Aspect | RVL (`v0.6.7`) | VLC (`3.x`) |
 | --- | --- | --- |
 | **Rendering & HDR Engine** | 🟢 `libmpv` + `libplacebo` (`gpu-next`, D3D11/Vulkan), native HDR10/HLG/DV passthrough & calibrated tone-mapping | Basic HDR support; noticeably dimmer/flatter HDR tone-mapping |
 | **Auto Display Profiling** | 🟢 Reads EDID + DisplayConfig ACI2 + DXGI + offline `panels_db.json` (10 verified panels, auto gamut/nits/contrast/WCG detection) | None (manual only) |
@@ -41,24 +41,25 @@ Have feedback, a bug report, or a feature request?
 | **Library & Seek Previews** | 🟢 SQLite library, watched folders, favorites, Continue Watching, hover keyframe/sprite thumbnails | Basic media library; no hover seek thumbnails |
 | **UI & Windows 11 Integration** | 🟢 Dark Windows 11 Acrylic/Mica glass + optional iOS Liquid Glass video style, **solid opaque stacked popups/dialogs**, SMTC, Taskbar progress & buttons, Jump Lists, Touch Mode | Classic Win32 UI |
 | **Privacy** | 🟢 100% offline by design (no telemetry, no network playback; online subtitle searches/API run only when you click) | Offline by default (optional network/metadata fetches) |
-| **App Size (Installed)** | `697.2 MB` (`282.5 MB` updater; full AI runtime included, models optional) | 🟢 `~160–180 MB` |
+| **App Size (Installed)** | `697.2 MB` (`282.7 MB` installer; full AI runtime included, models optional) | 🟢 `~160–180 MB` |
 | **Cold Launch / Idle RAM** | `2.43 s` cold launch / `109.3 MB` idle RAM | 🟢 Faster (~0.3–0.5 s) / lower RAM |
 | **Streaming & Casting** | None (offline-only by design) | 🟢 HTTP/RTSP/HLS/Chromecast/DLNA |
 | **DVD / Blu-ray Interactive Menus** | Not supported (direct title playback only) | 🟢 Full DVD & basic Blu-ray menu support |
 | **Platforms** | Windows 10/11 (64-bit) only | 🟢 Windows, macOS, Linux, Android, iOS |
-| **Code Signing / Adoption** | Unsigned updater (SHA-256 provided); new project | 🟢 Signed & battle-tested worldwide |
+| **Code Signing / Adoption** | Unsigned installer (SHA-256 provided); new project | 🟢 Signed & battle-tested worldwide |
 
 ---
 
 ## Offline AI Packs — Download, Integration & Models
 
-The complete offline AI runtime (`faster-whisper`, `ctranslate2`, `onnxruntime`, `tokenizers`, `sentencepiece`, and `silero_vad_v6.onnx`) is **bundled inside RVL v0.6.2+**. Model weights (`74.5 MB` – `2.88 GB`) are downloaded separately once so you only install what you need (and GitHub limits single release assets to 2 GB).
+The complete offline AI runtime (`faster-whisper`, `ctranslate2`, `onnxruntime`, `tokenizers`, `sentencepiece`, and `silero_vad_v6.onnx`) is **bundled inside RVL**. Model weights (`74.5 MB` – `2.88 GB`) can be selected & downloaded optionally during setup (`RVL-Setup.exe`) or later inside RVL so you only install what you need (and GitHub limits single release assets to 2 GB).
 
 Full guide, folder layouts, pipeline diagram & SHA-256 checksums: **[docs/AI_PACKS.md](docs/AI_PACKS.md)**
 
-### 3 Ways to Install AI Packs in RVL
-1. **Inside RVL (Recommended):** Open **Tools → Preferences → AI Pack** → tick **Enable AI Subtitles & Offline Translation Pack** → select a model → click **Download Selected Model (Verified)** → **OK**.
-2. **One-Command PowerShell Script ([`scripts/download_ai_pack.ps1`](scripts/download_ai_pack.ps1)):**
+### 4 Ways to Install AI Packs in RVL
+1. **During Setup (`RVL-Setup.exe`, Easiest):** Choose **Download selected AI pack(s) & auto-integrate into RVL**, tick any model(s) (`tiny`, `base`, `base.en`, `small`, `small.en`, `medium`, `large-v3-turbo`, `nllb-200-distilled-600M`), and setup downloads, verifies SHA-256, and auto-enables them in RVL. Or choose **Skip / Ignore AI Pack** to install RVL only.
+2. **Inside RVL:** Open **Tools → Preferences → AI Pack** → tick **Enable AI Subtitles & Offline Translation Pack** → select a model → click **Download Selected Model (Verified)** → **OK**.
+3. **One-Command PowerShell Script ([`scripts/download_ai_pack.ps1`](scripts/download_ai_pack.ps1)):**
    ```powershell
    # Recommended Starter Pack (~971 MB): tiny + base + base.en + nllb-200-distilled-600M
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\download_ai_pack.ps1 -Model starter
@@ -68,7 +69,7 @@ Full guide, folder layouts, pipeline diagram & SHA-256 checksums: **[docs/AI_PAC
 
    # Add -Portable if using portable.txt (saves under .\data\models instead of %APPDATA%\RVL\models)
    ```
-3. **Manual Offline Import:** Download a model folder from HuggingFace (links in [docs/AI_PACKS.md](docs/AI_PACKS.md)) → click **Preferences → AI Pack → Import Model Folder from Disk...** (or copy into `%APPDATA%\RVL\models\<model_id>\`).
+4. **Manual Offline Import:** Download a model folder from HuggingFace (links in [docs/AI_PACKS.md](docs/AI_PACKS.md)) → click **Preferences → AI Pack → Import Model Folder from Disk...** (or copy into `%APPDATA%\RVL\models\<model_id>\`).
 
 ### Model Comparison — How Each Works, Best Use Case & Accuracy
 

@@ -118,14 +118,29 @@ Copy-Item -Path $updaterExePath -Destination $downloadsUpdater -Force
 Write-Output "Copied standalone updater to $downloadsUpdater"
 
 $setupSource = Join-Path $proj "installer\rvl_setup.cs"
+$uninstallerStubPath = Join-Path $buildDir "RVL-Uninstaller.exe"
+if (Test-Path $uninstallerStubPath) { Remove-Item $uninstallerStubPath -Force }
+& $csc /nologo /optimize+ /platform:x64 /target:winexe "/win32icon:$setupIcon" `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+    "/out:$uninstallerStubPath" $setupSource
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uninstallerStubPath)) {
+    throw "Failed to compile RVL-Uninstaller.exe stub"
+}
+
 $setupExePath = Join-Path $distRoot "RVL-Setup.exe"
 if (Test-Path $setupExePath) { Remove-Item $setupExePath -Force }
 & $csc /nologo /optimize+ /platform:x64 /target:winexe "/win32icon:$setupIcon" `
+    "/resource:$pakPath,RVL.Payload.pak" `
+    "/resource:$uninstallerStubPath,RVL.Uninstaller.exe" `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
     "/out:$setupExePath" $setupSource
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setupExePath)) {
-    throw "Failed to compile RVL-Setup.exe"
+    throw "Failed to compile standalone RVL-Setup.exe"
 }
+
+$downloadsSetup = Join-Path $downloadsDir "RVL-Setup.exe"
+Copy-Item -Path $setupExePath -Destination $downloadsSetup -Force
+Write-Output "Copied standalone installer to $downloadsSetup"
 
 $iscc = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",

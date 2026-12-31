@@ -39,6 +39,54 @@ def test_r5_no_zip_release_artifacts_and_downloads_updater() -> None:
     sums_text = sums_file.read_text(encoding="utf-8")
     assert ".zip" not in sums_text.lower()
     assert "update.exe" in sums_text
+    assert "RVL-Setup.exe" in sums_text
+    setup_exe = DIST_DIR / "RVL-Setup.exe"
+    assert setup_exe.is_file()
+    assert setup_exe.stat().st_size > 200 * 1024 * 1024, "RVL-Setup.exe must embed the full standalone payload"
+
+
+def test_standalone_rvl_setup_embedded_install_and_ai_skip(tmp_path: Path) -> None:
+    setup_exe = DIST_DIR / "RVL-Setup.exe"
+    assert setup_exe.is_file()
+
+    # Copy RVL-Setup.exe alone into an isolated empty folder (no adjacent RVL\ directory!)
+    solo_dir = tmp_path / "solo_download"
+    solo_dir.mkdir(parents=True, exist_ok=True)
+    solo_setup = solo_dir / "RVL-Setup.exe"
+    shutil.copy2(setup_exe, solo_setup)
+
+    install_dir = tmp_path / "installed_rvl"
+    sm_dir = tmp_path / "start_menu"
+    dt_dir = tmp_path / "desktop"
+    fake_appdata = tmp_path / "appdata"
+    fake_appdata.mkdir(parents=True, exist_ok=True)
+
+    proc = subprocess.run(
+        [
+            str(solo_setup),
+            "/S",
+            f"/DIR={install_dir}",
+            f"/STARTMENU={sm_dir}",
+            f"/DESKTOP={dt_dir}",
+            f"/APPDATA={fake_appdata}",
+            "/AI=none",
+            "/NO_REG",
+            "/NO_LAUNCH",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, f"Standalone setup failed: {proc.stderr}"
+    assert (install_dir / "RVL.exe").is_file()
+    assert (install_dir / "install-manifest.json").is_file()
+    uninst = install_dir / "RVL-Uninstaller.exe"
+    assert uninst.is_file()
+    assert uninst.stat().st_size < 2 * 1024 * 1024, "RVL-Uninstaller.exe should be the tiny stub, not 282 MB"
+    assert (sm_dir / "RVL" / "RVL.lnk").is_file()
+    assert (dt_dir / "RVL.lnk").is_file()
+    # /AI=none skips model downloads and does not touch config.json
+    assert not (fake_appdata / "models").exists()
 
 
 def test_r5_standalone_updater_sandboxed_in_place_update(tmp_path: Path) -> None:
