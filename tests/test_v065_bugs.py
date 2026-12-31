@@ -136,17 +136,57 @@ def test_ios_startup_and_style_switching_no_leaks(tmp_path: Path) -> None:
         app.processEvents()
         assert win.ios_dock.isVisible()
 
-        # Open IosEffectsSheet and confirm all 4 tabs and merged closeEvent work cleanly
+        # Open IosEffectsSheet and confirm all 4 tabs, compact sliders, no fake preview & merged closeEvent
         win.open_effects_dialog(0)
         app.processEvents()
         assert isinstance(win._effects_dialog, IosEffectsSheet)
         assert win._effects_dialog.stack.count() == 4
+        assert not hasattr(win._effects_dialog, "_preview")
         sheet = win._effects_dialog
+        assert sheet._backing_dlg.sld_preamp.maximumHeight() == 130
+        assert sheet._backing_dlg.eq_sliders[0].maximumHeight() == 130
+        assert sheet._backing_dlg.sld_comp_rms.maximumHeight() == 130
+        assert sheet._backing_dlg.sld_w_delay.maximumHeight() == 130
+        assert win.config.interface.ask_default_player is False
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QComboBox
+        cmb = QComboBox(sheet)
+        cmb.addItems(["auto", "hable", "mobius"])
+        cmb.setCurrentIndex(0)
+        we = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        assert win.eventFilter(cmb, we) is True
+        assert cmb.currentIndex() == 0
         sheet.seg_hdr.set_value("auto")
         sheet._select_tab(1)
         sheet._select_tab(2)
         sheet._select_tab(3)
         sheet._select_tab(0)
+
+        # Close via Done / X / close(), then reopen — MUST NOT crash or lose _backing_dlg!
+        sheet.btn_done.click()
+        app.processEvents()
+        assert not sheet.isVisible()
+        assert sheet._backing_dlg is not None
+        win.open_effects_dialog(1)
+        app.processEvents()
+        assert win._effects_dialog.isVisible()
+        assert win._effects_dialog.stack.currentIndex() == 1
+        win._effects_dialog.close()
+        app.processEvents()
+        assert not win._effects_dialog.isVisible()
+        assert win._effects_dialog._backing_dlg is not None
+        win.open_effects_dialog(0)
+        app.processEvents()
+        assert win._effects_dialog.isVisible()
+
+        # Hold to compare snapshots & restores all live picture controls
+        win.config.video.brightness = 18.0
+        sheet._begin_compare()
+        assert win.config.video.brightness == 0.0
+        sheet._end_compare()
+        assert win.config.video.brightness == 18.0
+        win.config.video.brightness = 0.0
 
         # Open a menu popup too, then switch back to windows
         win._open_ios_menu_by_name("Playback", anchor=win.ios_menu_capsule)
@@ -161,6 +201,9 @@ def test_ios_startup_and_style_switching_no_leaks(tmp_path: Path) -> None:
         assert win.control_bar.isVisible()
         assert win._menubar_host.isVisible()
         assert isinstance(win._effects_dialog, EffectsDialog)
+        # Windows EffectsDialog keeps its original stretched vertical sliders (NOT compact 130px!)
+        assert win._effects_dialog.sld_preamp.maximumHeight() > 130
+        assert win._effects_dialog.sld_comp_rms.maximumHeight() > 130
         # Backing dialog inside closed IosEffectsSheet was cleared
         assert sheet._backing_dlg is None
 

@@ -144,58 +144,6 @@ class _SegmentedPillRow(QWidget):
             self.changed.emit(key)
 
 
-class _BeforeAfterPreview(QWidget):
-    """Compact live before/after color split preview inside the iOS Effects Sheet left rail."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedHeight(92)
-        self._compare_bypass = False
-        self._contrast = 55
-        self._lift = 75
-        self._bright = 75
-
-    def set_params(self, contrast: int, lift: int, bright: int, bypass: bool = False) -> None:
-        self._contrast = contrast
-        self._lift = lift
-        self._bright = bright
-        self._compare_bypass = bypass
-        self.update()
-
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
-        from PySide6.QtGui import QPainterPath
-
-        path = QPainterPath()
-        path.addRoundedRect(r, 14.0, 14.0)
-        p.setClipPath(path)
-
-        # Left half: BEFORE (flat HDR-on-SDR look)
-        left_g = QLinearGradient(0.0, 0.0, r.width() * 0.5, r.height())
-        left_g.setColorAt(0.0, QColor("#252B36"))
-        left_g.setColorAt(1.0, QColor("#3A3F4A"))
-        p.fillRect(QRectF(0.0, 0.0, r.width() * 0.5, r.height()), left_g)
-
-        # Right half: AFTER (tone-mapped contrast/lift preview)
-        boost = 0.0 if self._compare_bypass else ((self._contrast + self._lift + self._bright) / 500.0)
-        c1 = QColor.fromHslF(0.60, min(0.85, 0.35 + boost * 0.35), min(0.45, 0.14 + boost * 0.12))
-        c2 = QColor.fromHslF(0.06, min(0.88, 0.42 + boost * 0.38), min(0.62, 0.28 + boost * 0.22))
-        right_g = QLinearGradient(r.width() * 0.5, 0.0, r.width(), r.height())
-        right_g.setColorAt(0.0, c1)
-        right_g.setColorAt(1.0, c2)
-        p.fillRect(QRectF(r.width() * 0.5, 0.0, r.width() * 0.5, r.height()), right_g)
-
-        p.setPen(QPen(QColor(255, 255, 255, 165), 1.0))
-        p.drawLine(r.width() * 0.5, 0.0, r.width() * 0.5, r.height())
-        p.setFont(ui_font(9, QFont.Weight.Bold))
-        p.setPen(QColor(255, 255, 255, 195))
-        p.drawText(QRectF(8.0, 6.0, 60.0, 16.0), Qt.AlignmentFlag.AlignLeft, "BEFORE")
-        p.drawText(QRectF(r.width() - 68.0, 6.0, 60.0, 16.0), Qt.AlignmentFlag.AlignRight, "ORIG" if self._compare_bypass else "AFTER")
-        p.end()
-
-
 def _glass_card(parent: QWidget) -> QWidget:
     c = QWidget(parent)
     c.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -227,8 +175,9 @@ class IosEffectsSheet(QDialog):
         self._tokens = tokens or resolve_video_style_tokens("ios")
         self._loading = False
         self._drag_offset: QPoint | None = None
-        self._saved_hdr_snapshot: tuple[float, float, float] | None = None
+        self._saved_hdr_snapshot: dict[str, float] | None = None
         self._centered_once = False
+        self._disposing = False
         self._nr_height = 0
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._nr_anim = QPropertyAnimation(self, b"nrHeight", self)
@@ -261,7 +210,7 @@ class IosEffectsSheet(QDialog):
         btn_x.setFixedSize(30, 30)
         btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_x.setStyleSheet("QPushButton { background: rgba(255,255,255,14); border: 1px solid rgba(255,255,255,30); border-radius: 15px; } QPushButton:hover { background: rgba(255,255,255,34); }")
-        btn_x.clicked.connect(self.close)
+        btn_x.clicked.connect(self.hide)
         btn_compact = QPushButton("Compact")
         btn_compact.setToolTip("Minimise to Quick Effects (video & audio quick controls)")
         btn_compact.setFixedHeight(30)
@@ -306,9 +255,6 @@ class IosEffectsSheet(QDialog):
             rail.addWidget(b)
             self._rail_btns.append(b)
         rail.addStretch(1)
-        self._preview = _BeforeAfterPreview(self.shell)
-        self._preview.setFixedWidth(200)
-        rail.addWidget(self._preview)
         body.addLayout(rail)
 
         # Content stack (wrap embedded legacy tabs in QScrollArea so minimumHeight stays compact for 720p/768p laptops!)
@@ -323,6 +269,7 @@ class IosEffectsSheet(QDialog):
                 sc.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
                 sc.setWidget(w)
                 self.stack.addWidget(sc)
+        self._compact_ios_audio_tabs()
         body.addWidget(self.stack, 1)
         shell_lay.addLayout(body, 1)
 
@@ -354,7 +301,7 @@ class IosEffectsSheet(QDialog):
             "border: 1px solid rgba(255,255,255,95); border-radius: 18px; color: #FFFFFF; padding: 0 22px; font-weight: 700; }"
             "QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6CB4FF,stop:1 #3B82F6); }"
         )
-        self.btn_done.clicked.connect(self.close)
+        self.btn_done.clicked.connect(self.hide)
 
         ftr.addWidget(self.btn_reset)
         ftr.addWidget(self.btn_compare)
@@ -366,6 +313,44 @@ class IosEffectsSheet(QDialog):
         self._apply_control_styles()
         self.refresh_from_config()
         self._select_tab(initial_tab)
+
+    def _compact_ios_audio_tabs(self) -> None:
+        """Keep compact 130px vertical sliders and tight 20-band spacing in iOS mode ONLY (leaves Windows EffectsDialog untouched)."""
+        dlg = self._backing_dlg
+        if dlg is None:
+            return
+        for sld in [
+            dlg.sld_preamp,
+            *dlg.eq_sliders,
+            dlg.sld_comp_rms,
+            dlg.sld_comp_attack,
+            dlg.sld_comp_release,
+            dlg.sld_comp_thresh,
+            dlg.sld_comp_ratio,
+            dlg.sld_comp_knee,
+            dlg.sld_comp_makeup,
+            dlg.sld_w_delay,
+            dlg.sld_w_fb,
+            dlg.sld_w_cf,
+            dlg.sld_w_dry,
+        ]:
+            sld.setFixedHeight(130)
+        # Tighten 20-band columns so all 20 bands (through 20.0 kHz) fit inside the iOS sheet without right-edge clipping.
+        if hasattr(dlg, "eq_bands_host"):
+            dlg.eq_bands_host.setSpacing(1)
+        for col_w in getattr(dlg, "eq_cols", []):
+            lay = col_w.layout()
+            if lay is not None:
+                lay.setContentsMargins(0, 0, 0, 0)
+        for lbl in getattr(dlg, "eq_freq_labels", []):
+            lbl.setStyleSheet("font-size: 8px;")
+        for lbl in getattr(dlg, "eq_val_labels", []):
+            lbl.setStyleSheet("font-size: 8.5px;")
+        if hasattr(dlg, "audio_subtabs"):
+            for i in range(min(3, dlg.audio_subtabs.count())):
+                page = dlg.audio_subtabs.widget(i)
+                if page is not None and isinstance(page.layout(), QVBoxLayout):
+                    page.layout().addStretch(1)
 
     def _build_ios_video_page(self) -> QScrollArea:
         scroll = QScrollArea()
@@ -653,6 +638,8 @@ class IosEffectsSheet(QDialog):
         self._nr_anim.setStartValue(self._nr_height)
         self._nr_anim.setEndValue(target)
         self._nr_anim.start()
+        if expanded:
+            self.nr_body.setVisible(True)
 
     def refresh_from_config(self, tab_index: int | None = None) -> None:
         self._loading = True
@@ -693,8 +680,8 @@ class IosEffectsSheet(QDialog):
             self._set_combo(self.cmb_cscale, v.cscale)
             self._set_combo(self.cmb_dscale, v.dscale)
             self.lbl_nr_chips.setText(f"NR: {v.noise_reduction.title()}  ·  Scale: {v.scale}")
-            self._preview.set_params(self.sld_contrast.value(), self.sld_shadow.value(), self.sld_bright.value(), False)
-            self._backing_dlg.refresh_from_config()
+            if self._backing_dlg is not None:
+                self._backing_dlg.refresh_from_config()
             if tab_index is not None:
                 self._select_tab(tab_index)
         finally:
@@ -747,26 +734,37 @@ class IosEffectsSheet(QDialog):
         v.cscale = str(self.cmb_cscale.currentData() or "spline36")
         v.dscale = str(self.cmb_dscale.currentData() or "mitchell")
         self.lbl_nr_chips.setText(f"NR: {v.noise_reduction.title()}  ·  Scale: {v.scale}")
-        self._preview.set_params(self.sld_contrast.value(), self.sld_shadow.value(), self.sld_bright.value(), False)
         self.mpv_ctrl.apply_config(self.config)
         self.config_applied.emit()
 
     def _begin_compare(self) -> None:
         v = self.config.video
-        self._saved_hdr_snapshot = (v.hdr_contrast_recovery, v.hdr_shadow_lift, v.hdr_bright_boost)
-        v.hdr_contrast_recovery = 0.0
-        v.hdr_shadow_lift = 0.0
-        v.hdr_bright_boost = 0.0
-        self._preview.set_params(0, 0, 0, True)
+        keys = (
+            "hdr_contrast_recovery",
+            "hdr_shadow_lift",
+            "hdr_bright_boost",
+            "exposure_boost",
+            "filmic_contrast",
+            "vibrance",
+            "adaptive_dr",
+            "sharpen",
+            "brightness",
+            "contrast",
+            "saturation",
+            "gamma",
+        )
+        self._saved_hdr_snapshot = {k: getattr(v, k) for k in keys}
+        for k in keys:
+            setattr(v, k, 0.0)
         self.mpv_ctrl.apply_config(self.config)
 
     def _end_compare(self) -> None:
         if self._saved_hdr_snapshot is None:
             return
         v = self.config.video
-        v.hdr_contrast_recovery, v.hdr_shadow_lift, v.hdr_bright_boost = self._saved_hdr_snapshot
+        for k, val in self._saved_hdr_snapshot.items():
+            setattr(v, k, val)
         self._saved_hdr_snapshot = None
-        self._preview.set_params(self.sld_contrast.value(), self.sld_shadow.value(), self.sld_bright.value(), False)
         self.mpv_ctrl.apply_config(self.config)
 
     def _reset_defaults(self) -> None:
@@ -870,8 +868,33 @@ class IosEffectsSheet(QDialog):
         self._end_compare()
         super().hideEvent(event)
 
+    def dispose(self) -> None:
+        """Explicitly tear down the sheet and its hidden EffectsDialog backing instance."""
+        if self._disposing:
+            return
+        self._disposing = True
+        self._end_compare()
+        if getattr(self, "_backing_dlg", None) is not None:
+            dlg = self._backing_dlg
+            self._backing_dlg = None
+            try:
+                dlg.close()
+                dlg.deleteLater()
+            except RuntimeError:
+                pass
+        super().close()
+
+    def reject(self) -> None:
+        self._end_compare()
+        self.hide()
+
     def closeEvent(self, event) -> None:
         self._end_compare()
+        if not self._disposing:
+            # Keep _backing_dlg alive so reopening Effects & Filters works every time!
+            self.hide()
+            event.ignore()
+            return
         if getattr(self, "_backing_dlg", None) is not None:
             dlg = self._backing_dlg
             self._backing_dlg = None

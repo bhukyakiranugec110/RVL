@@ -30,6 +30,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
+    QComboBox,
     QFileDialog,
     QInputDialog,
     QKeySequenceEdit,
@@ -283,7 +284,6 @@ class MainWindow(QMainWindow):
         self._sync_app_style(apply_qss=False)
         self._ui_ready = True
         self._restore_geometry()
-        QTimer.singleShot(900, self._maybe_prompt_default_player)
 
         # Touch gesture controllers on audio view & central container
         self.touch_ctrl_audio = TouchGestureController(self.audio_view, self)
@@ -994,11 +994,6 @@ class MainWindow(QMainWindow):
 
         m_defaults.addSeparator()
         m_defaults.addAction("Set RVL as Default Media Player (Video && Audio)...", lambda: self.open_default_player_dialog(from_startup=False))
-        self.act_ask_default_player = m_defaults.addAction(
-            "Ask to Set as Default Player on Startup", self._toggle_ask_default_player
-        )
-        self.act_ask_default_player.setCheckable(True)
-        self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
         m_defaults.addSeparator()
         m_defaults.addAction("Reset All Defaults to Factory", self._reset_all_defaults_to_factory)
         self._sync_defaults_menu_checks()
@@ -3002,6 +2997,15 @@ class MainWindow(QMainWindow):
         if self._is_closing or not self._ui_ready:
             return False
         et = event.type()
+        if et == QEvent.Type.Wheel and isinstance(watched, QComboBox):
+            # Disable accidental scroll-wheel changes on closed dropdowns; click to pick cleanly.
+            try:
+                popup_open = watched.view().isVisible()
+            except Exception:
+                popup_open = False
+            if not popup_open:
+                event.ignore()
+                return True
         if isinstance(watched, QWidget) and watched.isWindow() and watched.metaObject().className() == "QComboBoxPrivateContainer":
             # Keep all combo-box dropdown popups 100% solid opaque for readability over underlying controls.
             if et in (QEvent.Type.Polish, QEvent.Type.Show):
@@ -3222,7 +3226,10 @@ class MainWindow(QMainWindow):
             old_dlg = self._effects_dialog
             self._effects_dialog = None
             try:
-                old_dlg.close()
+                if hasattr(old_dlg, "dispose"):
+                    old_dlg.dispose()
+                else:
+                    old_dlg.close()
                 old_dlg.deleteLater()
             except RuntimeError:
                 pass
@@ -4596,9 +4603,21 @@ class MainWindow(QMainWindow):
             from rvl.ui.ios_effects_sheet import IosEffectsSheet
 
             is_ios_inst = isinstance(self._effects_dialog, IosEffectsSheet)
-            if is_ios_inst != want_ios:
-                self._effects_dialog.close()
+            is_dead = bool(
+                getattr(self._effects_dialog, "_disposing", False)
+                or (is_ios_inst and getattr(self._effects_dialog, "_backing_dlg", None) is None)
+            )
+            if is_ios_inst != want_ios or is_dead:
+                old_dlg = self._effects_dialog
                 self._effects_dialog = None
+                try:
+                    if hasattr(old_dlg, "dispose"):
+                        old_dlg.dispose()
+                    else:
+                        old_dlg.close()
+                    old_dlg.deleteLater()
+                except RuntimeError:
+                    pass
         if self._effects_dialog is None:
             if want_ios:
                 from rvl.ui.ios_effects_sheet import IosEffectsSheet
@@ -4854,7 +4873,10 @@ class MainWindow(QMainWindow):
         for dlg in (self._effects_dialog, self._quick_effects, self._quick_eq_backing, self._tools_dialog, self._ai_dialog):
             if dlg is not None:
                 try:
-                    dlg.close()
+                    if hasattr(dlg, "dispose"):
+                        dlg.dispose()
+                    else:
+                        dlg.close()
                 except Exception:
                     pass
         self._quick_eq_backing = None
