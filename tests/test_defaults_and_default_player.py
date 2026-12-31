@@ -26,7 +26,7 @@ from rvl.ui.main_window import MainWindow
 
 
 def test_version_and_defaults_section_roundtrip(tmp_path: Path) -> None:
-    assert __version__ == "0.6.7"
+    assert __version__ == "0.6.8"
     store = ConfigStore(base_dir=tmp_path / "cfg")
     cfg = AppConfig()
     cfg.video.hdr_mode = "tonemap"
@@ -89,12 +89,20 @@ def test_defaults_menu_position_and_ios_capsule(tmp_path: Path) -> None:
         ios_labels = list(win.ios_menu_capsule._buttons.keys())
         assert ios_labels.index("Defaults") == ios_labels.index("View") + 1
 
-        # Save & reload video defaults through MainWindow methods
+        # Save & reload video defaults through MainWindow methods + verify tick marks & start_fullscreen default
+        assert win.config.interface.start_fullscreen is True
+        assert not win._def_submenus["video"][0].title().startswith("✓ ")
+        assert not win._def_save_actions["video"].isChecked()
         win.config.video.tone_mapping = "mobius"
         win._save_default_section("video")
+        assert win._def_submenus["video"][0].title().startswith("✓ ")
+        assert win._def_save_actions["video"].isChecked()
         win.config.video.tone_mapping = "bt.2390"
         win._load_default_section("video")
         assert win.config.video.tone_mapping == "mobius"
+        win._clear_default_section("video")
+        assert not win._def_submenus["video"][0].title().startswith("✓ ")
+        assert not win._def_save_actions["video"].isChecked()
     finally:
         win.close()
         win.deleteLater()

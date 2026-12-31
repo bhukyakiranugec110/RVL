@@ -318,6 +318,19 @@ class _IosIconBtn(QPushButton):
         self._hover_anim = QPropertyAnimation(self, b"hoverProgress", self)
         self._press_anim = QPropertyAnimation(self, b"pressScale", self)
 
+    def sizeHint(self) -> QSize:
+        txt = self.text()
+        if txt and not self._icon_name:
+            fm = QFontMetrics(self.font())
+            return QSize(max(36, fm.horizontalAdvance(txt) + 20), max(28, self.height()))
+        if txt and self._icon_name:
+            fm = QFontMetrics(self.font())
+            return QSize(max(44, self._icon_size + fm.horizontalAdvance(txt) + 28), max(28, self.height()))
+        return super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
     def _get_hover_prog(self) -> float:
         return self._hover_prog
 
@@ -460,6 +473,19 @@ class _IosPlayCircleBtn(AnimatedPlayPauseButton):
         self._motion_enabled = True
         self._hover_anim = QPropertyAnimation(self, b"hoverProgress", self)
         self._press_anim = QPropertyAnimation(self, b"pressScale", self)
+
+    def sizeHint(self) -> QSize:
+        txt = self.text()
+        if txt and not self._icon_name:
+            fm = QFontMetrics(self.font())
+            return QSize(max(36, fm.horizontalAdvance(txt) + 20), max(28, self.height()))
+        if txt and self._icon_name:
+            fm = QFontMetrics(self.font())
+            return QSize(max(44, self._icon_size + fm.horizontalAdvance(txt) + 28), max(28, self.height()))
+        return super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def _get_hover_prog(self) -> float:
         return self._hover_prog
@@ -953,7 +979,7 @@ class IosTopBar(_OwnedGlassWindow):
         super().__init__(owner, material="bar", corner="round", apply_dwm=False)
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(12)
+        root.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         # Left capsule hidden in video mode (removed Back + Queue/Menu buttons per user request; Alt toggles menu capsule)
         self.left_cap = OwnedGlassCard(material="bar", parent=self)
@@ -965,6 +991,7 @@ class IosTopBar(_OwnedGlassWindow):
         # Title capsule: miniature thumb + clean title + subtitle
         self.title_cap = OwnedGlassCard(material="bar", parent=self)
         self.title_cap.setFixedHeight(44)
+        self.title_cap.setMaximumWidth(340)
         tl = QHBoxLayout(self.title_cap)
         tl.setContentsMargins(8, 5, 16, 5)
         tl.setSpacing(10)
@@ -1301,14 +1328,15 @@ class IosMenuCapsule(_OwnedGlassWindow):
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         self.card = OwnedGlassCard(material="bar", parent=self)
-        self.card.setFixedHeight(38)
+        self.card.setFixedHeight(44)
         lay = QHBoxLayout(self.card)
-        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(2)
         self._buttons: dict[str, _IosIconBtn] = {}
         for name in ("Media", "Playback", "Audio", "Video", "Subtitle", "Tools", "View", "Defaults", "Personalise", "Help"):
-            btn = _IosIconBtn("", name, size=(66, 30), parent=self.card)
+            btn = _IosIconBtn("", name, size=(50, 32), parent=self.card)
             btn.setCheckable(True)
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             btn.setFont(ui_font(12, QFont.Weight.DemiBold))
             btn.clicked.connect(lambda _c=False, n=name, b=btn: self.category_clicked.emit(n, b))
             lay.addWidget(btn)
@@ -1336,17 +1364,32 @@ class IosMenuCapsule(_OwnedGlassWindow):
             self.devicePixelRatioF(),
         )
 
-    def position_over_area(self, area: QRect) -> QRect:
+    def position_over_area(
+        self,
+        area: QRect,
+        *,
+        left_reserved: int | None = None,
+        right_reserved: int | None = None,
+    ) -> QRect:
         self.adjustSize()
-        w = min(area.width() - 40, max(500, self.sizeHint().width()))
+        natural_w = max(460, self.card.sizeHint().width())
+        w = min(max(460, area.width() - 40), natural_w)
+        # Match IosTopBar's exact y (area.y() + 20) and height (46, inner card 44) so all 3 capsules sit level.
+        y = area.y() + 20
         x = area.x() + (area.width() - w) // 2
-        if area.width() - w >= 2 * self._TOP_ROW_SIDE_RESERVE:
-            # Enough room: sit in the top row, vertically centred with the 46px top bar (y=20).
-            y = area.y() + 23
-        else:
-            # Narrow window: tuck just under the top bar.
-            y = area.y() + 70
-        r = QRect(x, y, w, 40)
+        if left_reserved is not None and right_reserved is not None:
+            left_edge = area.x() + 20 + max(0, int(left_reserved)) + 12
+            right_edge = area.right() - 20 - max(0, int(right_reserved)) - 12
+            avail_mid = right_edge - left_edge
+            if w <= avail_mid:
+                # Prefer true window center if it fits between the two side capsules; otherwise center inside the gap.
+                if x < left_edge or x + w > right_edge:
+                    x = left_edge + (avail_mid - w) // 2
+            else:
+                y = area.y() + 72
+        elif area.width() - w < 2 * self._TOP_ROW_SIDE_RESERVE:
+            y = area.y() + 72
+        r = QRect(x, y, w, 46)
         self.setGeometry(r)
         if self.isVisible():
             QTimer.singleShot(0, self._sync_window_region)

@@ -94,6 +94,8 @@ def run_app(argv: list[str] | None = None) -> int:
         win.playback_started_broadcast.connect(_on_sibling_started_playing)
         win.destroyed.connect(_on_win_destroyed)
         win.show()
+        if bool(getattr(config.interface, "start_fullscreen", True)):
+            win.enter_fullscreen()
         return win
 
     primary = _spawn_window(args)

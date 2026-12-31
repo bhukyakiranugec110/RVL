@@ -121,11 +121,15 @@ def test_ios_startup_and_style_switching_no_leaks(tmp_path: Path) -> None:
         assert not win.control_bar.isVisible()
         assert not win._menubar_host.isVisible()
 
-        # Test stop_playback() in iOS mode cleanly hides iOS overlays and restores menubar
+        # Test stop_playback() in iOS mode keeps PURE iOS overlays on idle screen (never mixes Windows bars!)
         win.stop_playback()
         app.processEvents()
-        assert not win.ios_dock.isVisible()
-        assert win._menubar_host.isVisible()
+        assert win.ios_dock.isVisible()
+        assert win.ios_top_bar.isVisible()
+        assert win.ios_menu_capsule.isVisible()
+        assert not win._menubar_host.isVisible()
+        assert not win.control_bar.isVisible()
+        assert not win._ios_hide_timer.isActive()
         win._idle = False
         win._current_tracks = [{"type": "video", "id": 1, "albumart": False}]
         win._update_media_surface_mode()
@@ -237,14 +241,16 @@ def test_ios_playback_frame_step_and_disabled_menu_rows(tmp_path: Path) -> None:
             pop2.close()
             pop2.deleteLater()
 
-        # Verify laptop-width geometry: IosMenuCapsule never overlaps IosTopBar capsules
-        for w, h in ((1280, 720), (1366, 768), (1529, 785)):
+        # Verify all 3 top iOS capsules sit LEVEL on the exact same row with zero overlap at laptop & FHD widths
+        for w, h in ((1280, 720), (1366, 768), (1529, 785), (1920, 1080)):
             area = QRect(0, 0, w, h)
             win.ios_top_bar.set_track_info("The.Avengers.2012.2160p.BluRay.REMUX.DV.HDR10.TrueHD.7.1.mkv")
             r_top = win.ios_top_bar.position_over_area(area)
-            r_menu = win.ios_menu_capsule.position_over_area(area)
+            r_menu = win._position_ios_menu_capsule(area)
             win.ios_top_bar.layout().activate()
             win.ios_menu_capsule.layout().activate()
+            assert r_menu.y() == r_top.y(), f"Top capsules not level at {w}x{h}: {r_menu.y()} vs {r_top.y()}"
+            assert r_menu.height() == r_top.height(), f"Top capsule heights differ at {w}x{h}: {r_menu.height()} vs {r_top.height()}"
             # Map title_cap and right_cap into global area coords
             t_rect = QRect(r_top.topLeft() + win.ios_top_bar.title_cap.pos(), win.ios_top_bar.title_cap.size())
             rc_rect = QRect(r_top.topLeft() + win.ios_top_bar.right_cap.pos(), win.ios_top_bar.right_cap.size())

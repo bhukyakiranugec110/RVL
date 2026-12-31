@@ -916,10 +916,14 @@ class MainWindow(QMainWindow):
         self.act_minimal.setCheckable(True)
         self.act_theatre_mode = m_view.addAction("Theatre Mode (Cinema Immersion)", self.toggle_theatre_mode)
         self.act_theatre_mode.setCheckable(True)
+        self.act_start_fullscreen = m_view.addAction("Start in Fullscreen", self._toggle_start_fullscreen)
+        self.act_start_fullscreen.setCheckable(True)
+        self.act_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
 
         # Defaults: save/load every option category as startup default + Windows Default Player prompt
         m_defaults = mb.addMenu("&Defaults")
         self._defaults_menu = m_defaults
+        m_defaults.aboutToShow.connect(self._sync_defaults_menu_checks)
         m_defaults.addAction("Save ALL Current Settings as Startup Default", lambda: self._save_default_section("all"))
         m_defaults.addAction("Load Saved Startup Defaults Now", lambda: self._load_default_section("all"))
         self.act_auto_load_defaults = m_defaults.addAction(
@@ -929,35 +933,62 @@ class MainWindow(QMainWindow):
         self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
         m_defaults.addSeparator()
 
+        self._def_submenus: dict[str, tuple[QMenu, str]] = {}
+        self._def_save_actions: dict[str, QAction] = {}
+
         m_def_vid = m_defaults.addMenu("Video && HDR Defaults")
-        m_def_vid.addAction("Save Current Video / HDR / Upscaling as Default", lambda: self._save_default_section("video"))
-        m_def_vid.addAction("Save Current Color Profile as Default", self._save_color_profile_as_default)
-        m_def_vid.addAction("Save Current Crop / Aspect / Zoom as Default", lambda: self._save_default_section("video_geometry"))
+        self._def_submenus["video"] = (m_def_vid, "Video && HDR Defaults")
+        a_sv = m_def_vid.addAction("Save Current Video / HDR / Upscaling as Default", lambda: self._save_default_section("video"))
+        a_sv.setCheckable(True)
+        self._def_save_actions["video"] = a_sv
+        a_sc = m_def_vid.addAction("Save Current Color Profile as Default", self._save_color_profile_as_default)
+        a_sc.setCheckable(True)
+        self._def_save_actions["color_profile"] = a_sc
+        a_sg = m_def_vid.addAction("Save Current Crop / Aspect / Zoom as Default", lambda: self._save_default_section("video_geometry"))
+        a_sg.setCheckable(True)
+        self._def_save_actions["video_geometry"] = a_sg
         m_def_vid.addSeparator()
         m_def_vid.addAction("Load Saved Video Defaults Now", lambda: self._load_default_section("video"))
         m_def_vid.addAction("Load Saved Crop / Aspect / Zoom Defaults Now", lambda: self._load_default_section("video_geometry"))
         m_def_vid.addAction("Clear Saved Video Defaults", lambda: self._clear_default_section("video"))
 
         m_def_aud = m_defaults.addMenu("Audio && EQ Defaults")
-        m_def_aud.addAction("Save Current Audio / DSP / Output Mode / Volume as Default", lambda: self._save_default_section("audio"))
-        m_def_aud.addAction("Save Current EQ Preset && Bands as Default", lambda: self._save_default_section("audio_eq"))
+        self._def_submenus["audio"] = (m_def_aud, "Audio && EQ Defaults")
+        a_sa = m_def_aud.addAction("Save Current Audio / DSP / Output Mode / Volume as Default", lambda: self._save_default_section("audio"))
+        a_sa.setCheckable(True)
+        self._def_save_actions["audio"] = a_sa
+        a_se = m_def_aud.addAction("Save Current EQ Preset && Bands as Default", lambda: self._save_default_section("audio_eq"))
+        a_se.setCheckable(True)
+        self._def_save_actions["audio_eq"] = a_se
         m_def_aud.addSeparator()
         m_def_aud.addAction("Load Saved Audio Defaults Now", lambda: self._load_default_section("audio"))
         m_def_aud.addAction("Load Saved EQ Defaults Now", lambda: self._load_default_section("audio_eq"))
         m_def_aud.addAction("Clear Saved Audio Defaults", lambda: self._clear_default_section("audio"))
 
         m_def_sub = m_defaults.addMenu("Subtitle Defaults")
-        m_def_sub.addAction("Save Current Subtitle Style / Size / Position as Default", lambda: self._save_default_section("subtitles"))
+        self._def_submenus["subtitles"] = (m_def_sub, "Subtitle Defaults")
+        a_ss = m_def_sub.addAction("Save Current Subtitle Style / Size / Position as Default", lambda: self._save_default_section("subtitles"))
+        a_ss.setCheckable(True)
+        self._def_save_actions["subtitles"] = a_ss
         m_def_sub.addAction("Load Saved Subtitle Defaults Now", lambda: self._load_default_section("subtitles"))
         m_def_sub.addAction("Clear Saved Subtitle Defaults", lambda: self._clear_default_section("subtitles"))
 
         m_def_ui = m_defaults.addMenu("Appearance && UI Defaults")
-        m_def_ui.addAction("Save Current Style / Backdrop / Window Layout as Default", lambda: self._save_default_section("interface"))
+        self._def_submenus["interface"] = (m_def_ui, "Appearance && UI Defaults")
+        a_su = m_def_ui.addAction("Save Current Style / Backdrop / Window Layout as Default", lambda: self._save_default_section("interface"))
+        a_su.setCheckable(True)
+        self._def_save_actions["interface"] = a_su
+        self.act_def_start_fullscreen = m_def_ui.addAction("Start in Fullscreen", self._toggle_start_fullscreen)
+        self.act_def_start_fullscreen.setCheckable(True)
+        self.act_def_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
         m_def_ui.addAction("Load Saved Appearance Defaults Now", lambda: self._load_default_section("interface"))
         m_def_ui.addAction("Clear Saved Appearance Defaults", lambda: self._clear_default_section("interface"))
 
         m_def_pb = m_defaults.addMenu("Playback Defaults")
-        m_def_pb.addAction("Save Current Speed, Pitch, Repeat && Shuffle as Default", lambda: self._save_default_section("playback"))
+        self._def_submenus["playback"] = (m_def_pb, "Playback Defaults")
+        a_sp = m_def_pb.addAction("Save Current Speed, Pitch, Repeat && Shuffle as Default", lambda: self._save_default_section("playback"))
+        a_sp.setCheckable(True)
+        self._def_save_actions["playback"] = a_sp
         m_def_pb.addAction("Load Saved Playback Defaults Now", lambda: self._load_default_section("playback"))
         m_def_pb.addAction("Clear Saved Playback Defaults", lambda: self._clear_default_section("playback"))
 
@@ -970,6 +1001,7 @@ class MainWindow(QMainWindow):
         self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
         m_defaults.addSeparator()
         m_defaults.addAction("Reset All Defaults to Factory", self._reset_all_defaults_to_factory)
+        self._sync_defaults_menu_checks()
 
         # Personalise: every style & appearance choice in one place, right beside Defaults
         m_pers = mb.addMenu("Pe&rsonalise")
@@ -1277,6 +1309,12 @@ class MainWindow(QMainWindow):
             self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
         if hasattr(self, "act_ask_default_player"):
             self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
+        sf = bool(getattr(self.config.interface, "start_fullscreen", True))
+        if hasattr(self, "act_start_fullscreen"):
+            self.act_start_fullscreen.setChecked(sf)
+        if hasattr(self, "act_def_start_fullscreen"):
+            self.act_def_start_fullscreen.setChecked(sf)
+        self._sync_defaults_menu_checks()
         for bid, act in getattr(self, "_backdrop_actions", {}).items():
             act.setChecked(self.config.interface.win11_backdrop == bid)
         self._update_repeat_button()
@@ -2280,10 +2318,10 @@ class MainWindow(QMainWindow):
             return False
         if self._is_closing or not self._ui_ready or self._is_pip or self._minimal_mode or self._fs_transitioning or self.isMinimized():
             return False
-        return self.media_stack.currentWidget() is self.video_surface
+        return self.media_stack.currentWidget() in (self.video_surface, self.idle_logo_view)
 
     def _should_show_floating_control_bar(self) -> bool:
-        if self._is_ios_video_style() and self.media_stack.currentWidget() is self.video_surface:
+        if self._is_ios_video_style() and self.media_stack.currentWidget() in (self.video_surface, self.idle_logo_view):
             return False
         if (
             self._is_closing
@@ -2429,7 +2467,7 @@ class MainWindow(QMainWindow):
                 if not self.ios_dock.is_fading_out():
                     self.ios_dock.position_over_area(area)
                 if not self.ios_menu_capsule.is_fading_out():
-                    self.ios_menu_capsule.position_over_area(area)
+                    self._position_ios_menu_capsule(area)
         elif not self._is_fullscreen and not self._minimal_mode:
             central = self.centralWidget()
             if central is not None and central.width() > 0 and self._should_show_menubar_host():
@@ -3215,6 +3253,13 @@ class MainWindow(QMainWindow):
             self._quick_effects.apply_video_tokens(tok)
         self._sync_floating_control_bar_visibility()
 
+    def _position_ios_menu_capsule(self, area: QRect) -> QRect:
+        left_w = max(0, self.ios_top_bar.title_cap.sizeHint().width())
+        right_w = max(0, self.ios_top_bar.right_cap.sizeHint().width())
+        return self.ios_menu_capsule.position_over_area(
+            area, left_reserved=left_w, right_reserved=right_w
+        )
+
     def _show_ios_overlays(self, *, force_reposition: bool = False) -> None:
         if not self._should_show_ios_video_ui():
             return
@@ -3222,10 +3267,19 @@ class MainWindow(QMainWindow):
         if area.width() <= 0 or area.height() <= 0:
             return
         if force_reposition or not self.ios_dock.isVisible():
+            item = self.playlist.current_item()
+            if self._idle or item is None:
+                self.ios_top_bar.set_track_info(
+                    __app_name__,
+                    "Drop a video, audio file, folder, or disc to play",
+                    clear_thumb=True,
+                )
+            else:
+                self.ios_top_bar.set_track_info(item.title)
             self.ios_scrim.setGeometry(area)
             r_top = self.ios_top_bar.position_over_area(area)
             r_dock = self.ios_dock.position_over_area(area)
-            r_menu = self.ios_menu_capsule.position_over_area(area)
+            r_menu = self._position_ios_menu_capsule(area)
             self.ios_scrim.fade_in_slide(area, slide_dy=0, duration_ms=190)
             self.ios_top_bar.fade_in_slide(r_top, slide_dy=-8, duration_ms=200)
             self.ios_dock.fade_in_slide(r_dock, slide_dy=8, duration_ms=200)
@@ -3235,7 +3289,6 @@ class MainWindow(QMainWindow):
             self.ios_top_bar.raise_()
             self.ios_dock.raise_()
             self.ios_menu_capsule.raise_()
-            item = self.playlist.current_item()
             spd = float(self.mpv.get_prop("speed", 1.0) or 1.0) if hasattr(self, "mpv") else 1.0
             self.ios_dock.sync_state(
                 pos=self._position,
@@ -3246,10 +3299,12 @@ class MainWindow(QMainWindow):
                 speed=spd,
                 fullscreen=self._is_fullscreen,
             )
-            self.ios_top_bar.set_track_info(item.title if item else __app_name__)
         if self.video_surface.cursor().shape() == Qt.CursorShape.BlankCursor:
             self.video_surface.unsetCursor()
-        self._ios_hide_timer.start(2500)
+        if self._idle:
+            self._ios_hide_timer.stop()
+        else:
+            self._ios_hide_timer.start(2500)
 
     def _hide_ios_overlays(self, *, immediate: bool = False) -> None:
         if immediate:
@@ -3285,7 +3340,7 @@ class MainWindow(QMainWindow):
             self.ios_menu_capsule.fade_out_slide(slide_dy=-6, duration_ms=160)
         else:
             area = (self.screen() or QApplication.primaryScreen()).geometry() if self._is_fullscreen else self._media_stack_global_rect()
-            r = self.ios_menu_capsule.position_over_area(area)
+            r = self._position_ios_menu_capsule(area)
             self.ios_menu_capsule.fade_in_slide(r, slide_dy=-6, duration_ms=170)
             self.ios_menu_capsule.raise_()
 
@@ -3541,6 +3596,7 @@ class MainWindow(QMainWindow):
         self.config.video.default_color_profile = name
         save_section_default(self.config, "video")
         self.store.save(self.config)
+        self._sync_defaults_menu_checks()
         self.mpv.show_osd(f"Default color profile: {name}")
 
     def _load_default_section(self, section: str) -> None:
@@ -3566,11 +3622,47 @@ class MainWindow(QMainWindow):
     def _clear_default_section(self, section: str) -> None:
         clear_section_default(self.config, section)
         if section == "video":
+            clear_section_default(self.config, "video_geometry")
             self.config.video.default_color_profile = ""
         elif section == "audio":
+            clear_section_default(self.config, "audio_eq")
             self.config.audio.default_audio_profile = ""
         self.store.save(self.config)
+        self._sync_defaults_menu_checks()
         self.mpv.show_osd(f"Cleared saved {section.replace('_', ' ')} defaults")
+
+    def _toggle_start_fullscreen(self, checked: bool) -> None:
+        self.config.interface.start_fullscreen = bool(checked)
+        self.store.save(self.config)
+        self._sync_ui_from_config()
+        self.mpv.show_osd("Start in fullscreen: ON" if checked else "Start in fullscreen: OFF")
+
+    def _sync_defaults_menu_checks(self) -> None:
+        store = getattr(self.config.interface, "startup_defaults", None)
+        if not isinstance(store, dict):
+            store = {}
+        active_map = {
+            "video": isinstance(store.get("video"), dict) or isinstance(store.get("video_geometry"), dict) or bool(self.config.video.default_color_profile),
+            "audio": isinstance(store.get("audio"), dict) or isinstance(store.get("audio_eq"), dict) or bool(self.config.audio.default_audio_profile),
+            "subtitles": isinstance(store.get("subtitles"), dict),
+            "interface": isinstance(store.get("interface"), dict),
+            "playback": isinstance(store.get("playback"), dict),
+        }
+        for key, (menu, base_title) in getattr(self, "_def_submenus", {}).items():
+            has = bool(active_map.get(key, False))
+            menu.setTitle(("✓ " if has else "") + base_title)
+        save_flags = {
+            "video": isinstance(store.get("video"), dict),
+            "color_profile": bool(self.config.video.default_color_profile),
+            "video_geometry": isinstance(store.get("video_geometry"), dict),
+            "audio": isinstance(store.get("audio"), dict),
+            "audio_eq": isinstance(store.get("audio_eq"), dict),
+            "subtitles": isinstance(store.get("subtitles"), dict),
+            "interface": isinstance(store.get("interface"), dict),
+            "playback": isinstance(store.get("playback"), dict),
+        }
+        for key, act in getattr(self, "_def_save_actions", {}).items():
+            act.setChecked(bool(save_flags.get(key, False)))
 
     def _toggle_auto_load_defaults(self, checked: bool) -> None:
         self.config.interface.apply_startup_defaults = bool(checked)
