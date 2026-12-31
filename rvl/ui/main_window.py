@@ -855,7 +855,9 @@ class MainWindow(QMainWindow):
         m_sub.addAction("Subtitle Size -2 (Ctrl+Wheel Down)", lambda: self._adjust_sub_font_size(-2.0))
         m_sub.addAction("Reset Subtitle Position", lambda: self._set_sub_pos(100.0))
         m_sub.addAction("Subtitle Styling && Live Preview...", lambda: self.open_effects_dialog(3))
-        m_sub.addAction("AI Subtitles && Offline Translation...", self.open_ai_subtitle_dialog)
+        m_sub.addAction("AI Subtitles && Offline Translation...", lambda: self.open_ai_subtitle_dialog(0))
+        m_sub.addAction("Auto-Sync Subtitle to Audio...", lambda: self.open_ai_subtitle_dialog(1))
+        m_sub.addAction("Find / Download Subtitles Online...", lambda: self.open_ai_subtitle_dialog(2))
         m_sub.addSeparator()
         m_sub.addAction("Delay -10 ms (G)", lambda: self._adjust_sub_delay(-0.01))
         m_sub.addAction("Delay +10 ms (H)", lambda: self._adjust_sub_delay(0.01))
@@ -4009,9 +4011,9 @@ class MainWindow(QMainWindow):
         self.mpv.show_osd(f"Subtitle Delay: {int(round(self.config.subtitles.delay * 1000))} ms")
 
     def _set_sub_delay(self, val: float) -> None:
-        self.config.subtitles.delay = val
-        self.mpv.set_prop("sub-delay", val)
-        self.mpv.show_osd("Subtitle Delay: 0 ms")
+        self.config.subtitles.delay = round(float(val), 3)
+        self.mpv.set_prop("sub-delay", self.config.subtitles.delay)
+        self.mpv.show_osd(f"Subtitle Delay: {int(round(self.config.subtitles.delay * 1000))} ms")
 
     def _adjust_audio_delay(self, delta: float) -> None:
         self.config.audio.audio_delay = round(self.config.audio.audio_delay + delta, 3)
@@ -4287,7 +4289,7 @@ class MainWindow(QMainWindow):
         self._tools_dialog.show()
         self._tools_dialog.raise_()
 
-    def open_ai_subtitle_dialog(self) -> None:
+    def open_ai_subtitle_dialog(self, tab_index: int = 0) -> None:
         from rvl.ui.dialogs.ai_subtitle_dialog import AISubtitleDialog
 
         item = self.playlist.current_item()
@@ -4297,19 +4299,26 @@ class MainWindow(QMainWindow):
             self._ai_dialog.subtitle_generated.connect(
                 lambda p, sec: self.mpv.add_subtitle_file(p, as_secondary=sec)
             )
+            self._ai_dialog.sub_delay_requested.connect(self._set_sub_delay)
+            self._ai_dialog.open_preferences_requested.connect(
+                lambda idx: self.open_preferences_dialog(initial_tab=idx)
+            )
             self._ai_dialog.job_completed.connect(
                 lambda title, out: self.toast.notify(title, Path(out).name, self.config.interface.toast_notifications)
             )
-        elif cur_path:
-            self._ai_dialog.edit_media.setText(cur_path)
+        else:
+            self._ai_dialog.set_media_path(cur_path)
+        self._ai_dialog.select_tab(int(tab_index))
         self._ai_dialog.show()
         self._ai_dialog.raise_()
 
-    def open_preferences_dialog(self) -> None:
+    def open_preferences_dialog(self, initial_tab: int | None = None) -> None:
         from rvl.ui.dialogs.preferences_dialog import PreferencesDialog
 
         prev_style = getattr(self.config.interface, "app_style", "windows")
         dlg = PreferencesDialog(self.config, self.store, self.db, self.mpv, self, tokens=self._current_video_tokens())
+        if initial_tab is not None and 0 <= initial_tab < dlg.tabs.count():
+            dlg.tabs.setCurrentIndex(initial_tab)
         if dlg.exec() == PreferencesDialog.DialogCode.Accepted:
             new_style = getattr(self.config.interface, "app_style", "windows")
             self._on_live_config_updated()

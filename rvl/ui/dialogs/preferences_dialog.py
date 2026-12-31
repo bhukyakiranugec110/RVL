@@ -43,7 +43,8 @@ from rvl.ai.model_manager import (
     import_local_model_folder,
     is_model_installed,
 )
-from rvl.ai.transcriber import is_whisper_pack_available
+from rvl.ai.online_subtitles import SUBTITLE_LANGUAGES
+from rvl.ai.transcriber import is_whisper_pack_available, resolve_cpu_threads
 from rvl.ai.translator import is_nllb_pack_available
 from rvl.config.hotkeys import (
     HOTKEY_DEFINITIONS,
@@ -210,7 +211,7 @@ class PreferencesDialog(QDialog):
         apply_overlay_dwm_backdrop(
             hwnd,
             dark=True,
-            mode="clear" if self._video_tokens.effective_transparency else "none",
+            mode="none",
             corner="none",
             enabled=True,
             extend_frame=False,
@@ -764,13 +765,16 @@ class PreferencesDialog(QDialog):
 
         ai = self.config.ai
         top_form = QFormLayout()
+        self.chk_ai_enabled = QCheckBox("Enable AI Subtitles && Offline Translation Pack")
+        self.chk_ai_enabled.setChecked(bool(getattr(ai, "enabled", True)))
         self.lbl_ai_pkgs = QLabel(
             f"faster-whisper installed: {'Yes' if is_whisper_pack_available() else 'No'} | "
             f"CTranslate2/SentencePiece installed: {'Yes' if is_nllb_pack_available() else 'No'}"
         )
         self.cmb_ai_whisper = QComboBox()
-        for m in ("tiny", "base", "small", "medium", "large-v3"):
-            self.cmb_ai_whisper.addItem(m, m)
+        for mid, spec in MODEL_CATALOG.items():
+            if spec.kind == "whisper":
+                self.cmb_ai_whisper.addItem(f"{spec.display_name} ({spec.total_size_label})", mid)
         self._set_data(self.cmb_ai_whisper, ai.whisper_model)
 
         self.cmb_ai_device = QComboBox()
@@ -778,9 +782,49 @@ class PreferencesDialog(QDialog):
         self.cmb_ai_device.addItem("CUDA GPU (Optional)", "cuda")
         self._set_data(self.cmb_ai_device, ai.device)
 
+        perf_row = QHBoxLayout()
+        self.spn_ai_threads = QSpinBox()
+        self.spn_ai_threads.setRange(0, 64)
+        self.spn_ai_threads.setSpecialValueText(f"Auto ({resolve_cpu_threads(0)})")
+        self.spn_ai_threads.setValue(int(getattr(ai, "cpu_threads", 0)))
+        self.spn_ai_beam = QSpinBox()
+        self.spn_ai_beam.setRange(1, 10)
+        self.spn_ai_beam.setValue(int(getattr(ai, "beam_size", 5)))
+        perf_row.addWidget(QLabel("CPU Threads:"))
+        perf_row.addWidget(self.spn_ai_threads)
+        perf_row.addWidget(QLabel("Beam Size:"))
+        perf_row.addWidget(self.spn_ai_beam)
+        perf_row.addStretch(1)
+
+        ai_opts_row = QHBoxLayout()
+        self.chk_ai_auto_load = QCheckBox("Auto-load generated subtitles")
+        self.chk_ai_auto_load.setChecked(bool(getattr(ai, "auto_load_generated_subs", True)))
+        self.chk_ai_auto_tidy = QCheckBox("Auto-clean && smart-wrap cues")
+        self.chk_ai_auto_tidy.setChecked(bool(getattr(ai, "auto_tidy_generated_subs", True)))
+        self.chk_ai_auto_sync = QCheckBox("Auto-open Sync after online import")
+        self.chk_ai_auto_sync.setChecked(bool(getattr(ai, "auto_sync_imported_subs", True)))
+        ai_opts_row.addWidget(self.chk_ai_auto_load)
+        ai_opts_row.addWidget(self.chk_ai_auto_tidy)
+        ai_opts_row.addWidget(self.chk_ai_auto_sync)
+        ai_opts_row.addStretch(1)
+
+        self.cmb_online_sub_lang = QComboBox()
+        for _iso2, iso3, label in SUBTITLE_LANGUAGES:
+            self.cmb_online_sub_lang.addItem(label, iso3)
+        self._set_data(self.cmb_online_sub_lang, getattr(ai, "preferred_online_lang", "eng"))
+
+        self.edit_os_api_key = QLineEdit(str(getattr(ai, "opensubtitles_api_key", "")))
+        self.edit_os_api_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.edit_os_api_key.setPlaceholderText("Optional free API key from opensubtitles.com (zero calls unless you click Search)")
+
+        top_form.addRow("AI Subtitles:", self.chk_ai_enabled)
         top_form.addRow("AI Runtime Status:", self.lbl_ai_pkgs)
         top_form.addRow("Default Whisper Model:", self.cmb_ai_whisper)
         top_form.addRow("Compute Device:", self.cmb_ai_device)
+        top_form.addRow("Performance:", perf_row)
+        top_form.addRow("Subtitle Behavior:", ai_opts_row)
+        top_form.addRow("Online Sub Language:", self.cmb_online_sub_lang)
+        top_form.addRow("OpenSubtitles API Key:", self.edit_os_api_key)
         layout.addLayout(top_form)
 
         layout.addWidget(
@@ -832,6 +876,8 @@ class PreferencesDialog(QDialog):
             self.ai_table.setItem(row, 2, QTableWidgetItem("Installed" if installed else "Not Installed"))
             self.ai_table.setItem(row, 3, QTableWidgetItem(spec.model_bin_sha256))
             self.ai_table.setItem(row, 4, QTableWidgetItem(spec.source_url))
+        self.ai_table.resizeColumnToContents(1)
+        self.ai_table.resizeColumnToContents(2)
 
     def _selected_model_id(self) -> str | None:
         row = self.ai_table.currentRow()
@@ -1093,7 +1139,15 @@ class PreferencesDialog(QDialog):
         pl.auto_advance = self.chk_auto_adv.isChecked()
         pl.recursive_folder = self.chk_recursive.isChecked()
 
+        self.config.ai.enabled = self.chk_ai_enabled.isChecked()
         self.config.ai.whisper_model = str(self.cmb_ai_whisper.currentData())
         self.config.ai.device = str(self.cmb_ai_device.currentData())
+        self.config.ai.cpu_threads = int(self.spn_ai_threads.value())
+        self.config.ai.beam_size = int(self.spn_ai_beam.value())
+        self.config.ai.auto_load_generated_subs = self.chk_ai_auto_load.isChecked()
+        self.config.ai.auto_tidy_generated_subs = self.chk_ai_auto_tidy.isChecked()
+        self.config.ai.auto_sync_imported_subs = self.chk_ai_auto_sync.isChecked()
+        self.config.ai.preferred_online_lang = str(self.cmb_online_sub_lang.currentData())
+        self.config.ai.opensubtitles_api_key = self.edit_os_api_key.text().strip()
         self.config.advanced.raw_mpv_options = self.txt_raw_mpv.toPlainText()
         self.accept()

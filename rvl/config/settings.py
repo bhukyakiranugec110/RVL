@@ -874,11 +874,18 @@ class PlaylistConfig:
 
 @dataclass
 class AIConfig:
-    enabled: bool = False
-    whisper_model: str = "base"  # tiny | base | small | medium | large-v3
+    enabled: bool = True
+    whisper_model: str = "base"  # tiny | base | base.en | small | small.en | medium | large-v3-turbo | large-v3
     device: str = "cpu"  # cpu | cuda
     model_dir: str = ""
     nllb_model: str = "nllb-200-distilled-600M"
+    cpu_threads: int = 0  # 0 = Auto (half logical cores, capped at 12)
+    beam_size: int = 5  # 1..10
+    auto_load_generated_subs: bool = True
+    auto_tidy_generated_subs: bool = True
+    auto_sync_imported_subs: bool = True
+    preferred_online_lang: str = "eng"
+    opensubtitles_api_key: str = ""
 
 
 @dataclass
@@ -955,6 +962,8 @@ class AppConfig:
         if cfg.interface.music_right_tab not in ("lyrics", "queue", "eq"):
             cfg.interface.music_right_tab = "lyrics"
         cfg.interface.lyrics_sync_offset_sec = max(-10.0, min(10.0, float(cfg.interface.lyrics_sync_offset_sec)))
+        cfg.ai.cpu_threads = max(0, min(64, int(cfg.ai.cpu_threads or 0)))
+        cfg.ai.beam_size = max(1, min(10, int(cfg.ai.beam_size or 5)))
         if getattr(cfg.interface, "app_style", "windows") not in ("windows", "ios"):
             cfg.interface.app_style = "windows"
         cfg.interface.theme = "dark"

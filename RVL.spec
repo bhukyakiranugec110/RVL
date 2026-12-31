@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 ROOT = Path(SPECPATH)
 
@@ -9,11 +10,15 @@ datas = [
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
     (str(ROOT / "README.md"), "."),
+    *collect_data_files("faster_whisper"),
+    *collect_data_files("sentencepiece"),
 ]
 
 binaries = [
     (str(ROOT / "bin" / "libmpv-2.dll"), "."),
     (str(ROOT / "bin" / "ffmpeg.exe"), "bin"),
+    *collect_dynamic_libs("ctranslate2"),
+    *collect_dynamic_libs("onnxruntime"),
 ]
 
 hiddenimports = [
@@ -24,6 +29,12 @@ hiddenimports = [
     "numpy",
     "charset_normalizer",
     "comtypes",
+    "faster_whisper",
+    "ctranslate2",
+    "onnxruntime",
+    "tokenizers",
+    "sentencepiece",
+    "huggingface_hub",
     "winrt.runtime",
     "winrt.windows.foundation",
     "winrt.windows.foundation.collections",
@@ -49,13 +60,7 @@ a = Analysis(
         "matplotlib",
         "scipy",
         "pandas",
-        "faster_whisper",
-        "ctranslate2",
-        "onnxruntime",
         "hf_xet",
-        "tokenizers",
-        "sentencepiece",
-        "huggingface_hub",
         "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets",
         "PySide6.QtPdf",

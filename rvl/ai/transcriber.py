@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import threading
+import time
+import wave
+
+import numpy as np
 
 from PySide6.QtCore import QObject, QRunnable, Signal
 
 from rvl.ai.model_manager import is_model_installed
+from rvl.ai.subtitle_sync import upgrade_and_tidy_segments
 from rvl.engine.dll_loader import find_ffmpeg_executable
 from rvl.engine.subtitle_utils import SubtitleSegment, segments_to_srt, segments_to_vtt
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def resolve_cpu_threads(requested: int = 0) -> int:
+    """Resolve optimal Whisper CPU thread count without starving UI/playback."""
+    req = int(requested or 0)
+    if req > 0:
+        return max(1, min(64, req))
+    cores = os.cpu_count() or 4
+    return max(1, min(12, cores // 2))
 
 
 def is_whisper_pack_available() -> bool:
@@ -37,6 +52,15 @@ def extract_mono_16k_wav(media_path: str, out_wav: Path, start_sec: float | None
     return proc.returncode == 0 and out_wav.is_file()
 
 
+def load_mono_16k_wav_f32(wav_path: Path) -> np.ndarray:
+    """Load a 16 kHz mono s16le WAV directly as float32 [-1, 1] (bypasses PyAV metadata_errors incompatibility)."""
+    with wave.open(str(wav_path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    if not raw:
+        return np.zeros((0,), dtype=np.float32)
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
 class TranscribeSignals(QObject):
     progress = Signal(int, str)  # pct 0..100, status
     segment_added = Signal(object)  # SubtitleSegment
@@ -57,6 +81,11 @@ class WhisperTranscribeWorker(QRunnable):
         language: str = "",  # "" = auto-detect
         out_format: str = "srt",  # srt | vtt
         total_duration: float = 0.0,
+        cpu_threads: int = 0,
+        beam_size: int = 5,
+        initial_prompt: str = "",
+        auto_tidy: bool = True,
+        max_chars_per_line: int = 42,
     ) -> None:
         super().__init__()
         self.media_path = media_path
@@ -67,6 +96,11 @@ class WhisperTranscribeWorker(QRunnable):
         self.language = language.strip() or None
         self.out_format = out_format
         self.total_duration = max(1.0, float(total_duration or 1.0))
+        self.cpu_threads = resolve_cpu_threads(cpu_threads)
+        self.beam_size = max(1, min(10, int(beam_size or 5)))
+        self.initial_prompt = initial_prompt.strip() or None
+        self.auto_tidy = bool(auto_tidy)
+        self.max_chars_per_line = max(24, min(80, int(max_chars_per_line or 42)))
         self.signals = TranscribeSignals()
         self.cancel_event = threading.Event()
 
@@ -95,19 +129,29 @@ class WhisperTranscribeWorker(QRunnable):
                     return
 
                 compute_type = "float16" if self.device == "cuda" else "int8"
-                self.signals.progress.emit(15, f"Loading Whisper ({self.model_id} on {self.device})...")
+                self.signals.progress.emit(
+                    15,
+                    f"Loading Whisper ({self.model_id}, {self.device}, {self.cpu_threads} threads)...",
+                )
                 model = WhisperModel(
                     str(self.models_dir / self.model_id),
                     device=self.device,
                     compute_type=compute_type,
+                    cpu_threads=self.cpu_threads,
                     local_files_only=True,
                 )
 
+                audio_f32 = load_mono_16k_wav_f32(wav_path)
+                est_total_dur = max(self.total_duration, float(audio_f32.size) / 16000.0, 1.0)
+                t0 = time.monotonic()
                 segments_iter, info = model.transcribe(
-                    str(wav_path),
+                    audio_f32,
                     task=self.task,
                     language=self.language,
+                    beam_size=self.beam_size,
+                    initial_prompt=self.initial_prompt,
                     vad_filter=True,
+                    condition_on_previous_text=True,
                 )
 
                 collected: list[SubtitleSegment] = []
@@ -123,8 +167,24 @@ class WhisperTranscribeWorker(QRunnable):
                     )
                     collected.append(s)
                     self.signals.segment_added.emit(s)
-                    pct = min(98, 20 + int((s.end / self.total_duration) * 78))
-                    self.signals.progress.emit(pct, f"Transcribing ({s.end:.1f}s)...")
+                    elapsed = max(0.01, time.monotonic() - t0)
+                    frac = min(0.99, max(0.01, s.end / est_total_dur))
+                    eta = max(0, int(round(elapsed * (1.0 - frac) / frac)))
+                    pct = min(98, 20 + int(frac * 78))
+                    self.signals.progress.emit(
+                        pct,
+                        f"Transcribing {s.end:.1f}s / {est_total_dur:.0f}s (ETA {eta}s)...",
+                    )
+
+                if self.auto_tidy and collected:
+                    collected, _ = upgrade_and_tidy_segments(
+                        collected,
+                        max_chars_per_line=self.max_chars_per_line,
+                        max_lines=2,
+                        min_duration_sec=0.8,
+                        strip_hi_tags=False,
+                        fix_overlaps=True,
+                    )
 
                 lang_tag = "en" if self.task == "translate" else (getattr(info, "language", "") or "ai")
                 src = Path(self.media_path)
@@ -132,7 +192,7 @@ class WhisperTranscribeWorker(QRunnable):
                 out_path = src.with_name(f"{src.stem}.{lang_tag}.ai{ext}")
                 txt = segments_to_vtt(collected) if self.out_format == "vtt" else segments_to_srt(collected)
                 out_path.write_text(txt, encoding="utf-8")
-                self.signals.progress.emit(100, "Done")
+                self.signals.progress.emit(100, f"Done ({len(collected)} cues)")
                 self.signals.subtitle_saved.emit(str(out_path))
                 self.signals.finished.emit(True, str(out_path))
         except Exception as exc:
@@ -153,6 +213,10 @@ class LiveAheadTranscriber(QRunnable):
         task: str = "transcribe",
         language: str = "",
         chunk_sec: float = 15.0,
+        cpu_threads: int = 0,
+        beam_size: int = 3,
+        initial_prompt: str = "",
+        auto_tidy: bool = True,
     ) -> None:
         super().__init__()
         self.media_path = media_path
@@ -164,6 +228,10 @@ class LiveAheadTranscriber(QRunnable):
         self.task = task
         self.language = language.strip() or None
         self.chunk_sec = chunk_sec
+        self.cpu_threads = resolve_cpu_threads(cpu_threads)
+        self.beam_size = max(1, min(10, int(beam_size or 3)))
+        self.initial_prompt = initial_prompt.strip() or None
+        self.auto_tidy = bool(auto_tidy)
         self.signals = TranscribeSignals()
         self.cancel_event = threading.Event()
 
@@ -179,6 +247,7 @@ class LiveAheadTranscriber(QRunnable):
                 str(self.models_dir / self.model_id),
                 device=self.device,
                 compute_type=compute_type,
+                cpu_threads=self.cpu_threads,
                 local_files_only=True,
             )
             src = Path(self.media_path)
@@ -194,24 +263,44 @@ class LiveAheadTranscriber(QRunnable):
                         cursor = playhead
                     if not extract_mono_16k_wav(self.media_path, wav, start_sec=cursor, duration_sec=self.chunk_sec):
                         break
-                    segs, _ = model.transcribe(str(wav), task=self.task, language=self.language, vad_filter=True)
+                    audio_f32 = load_mono_16k_wav_f32(wav)
+                    segs, _ = model.transcribe(
+                        audio_f32,
+                        task=self.task,
+                        language=self.language,
+                        beam_size=self.beam_size,
+                        initial_prompt=self.initial_prompt,
+                        vad_filter=True,
+                    )
                     added = False
                     for seg in segs:
+                        seg_start = cursor + float(seg.start)
+                        seg_end = cursor + float(seg.end)
+                        # Prevent overlapping cues across chunk boundaries
+                        if all_segments and seg_start < all_segments[-1].end:
+                            all_segments[-1].end = max(all_segments[-1].start + 0.15, seg_start - 0.04)
                         s = SubtitleSegment(
                             index=len(all_segments) + 1,
-                            start=cursor + float(seg.start),
-                            end=cursor + float(seg.end),
+                            start=seg_start,
+                            end=max(seg_start + 0.2, seg_end),
                             text=str(seg.text).strip(),
                         )
+                        if not s.text:
+                            continue
                         all_segments.append(s)
                         self.signals.segment_added.emit(s)
                         added = True
                     if added:
-                        live_srt.write_text(segments_to_srt(all_segments), encoding="utf-8")
+                        write_segs = (
+                            upgrade_and_tidy_segments(all_segments, fix_overlaps=True, min_duration_sec=0.6)[0]
+                            if self.auto_tidy
+                            else all_segments
+                        )
+                        live_srt.write_text(segments_to_srt(write_segs), encoding="utf-8")
                         self.signals.subtitle_saved.emit(str(live_srt))
                     cursor += self.chunk_sec
                     pct = min(99, int((cursor / self.total_duration) * 100))
-                    self.signals.progress.emit(pct, f"Live buffer up to {cursor:.0f}s")
+                    self.signals.progress.emit(pct, f"Live buffer up to {cursor:.0f}s / {self.total_duration:.0f}s")
             self.signals.finished.emit(True, str(live_srt))
         except Exception as exc:
             self.signals.finished.emit(False, str(exc))

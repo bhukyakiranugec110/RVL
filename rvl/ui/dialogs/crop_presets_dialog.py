@@ -241,7 +241,7 @@ class CropPresetsDialog(QDialog):
         apply_overlay_dwm_backdrop(
             hwnd,
             dark=True,
-            mode="clear" if self._video_tokens.effective_transparency else "none",
+            mode="none",
             corner="none",
             enabled=True,
             extend_frame=False,

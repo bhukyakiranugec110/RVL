@@ -4,10 +4,11 @@ A high-fidelity, strictly offline **Windows 10/11** desktop media player built w
 
 ## Download
 
-- **[Download RVL v0.6.0 (`update.exe`, 242 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/update.exe)** — direct download (always points to the latest release)
+- **[Download RVL v0.6.2 (`update.exe`, 282.5 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/update.exe)** — direct download (always points to the latest release; full offline AI runtime bundled)
 - **[All Releases & Checksums (`SHA256SUMS.txt`)](https://github.com/bhukyakiranugec110/RVL/releases)**
+- **[Offline AI Packs Download & Integration Guide (`docs/AI_PACKS.md`)](docs/AI_PACKS.md)**
 - **Platform:** Windows 10 / 11 (64-bit)
-- **SHA-256 (`v0.6.0 update.exe`):** `B693415869E9F0F79C6D9EBBE126DB31617F585F946DADA6452923335F33DE79`
+- **SHA-256 (`v0.6.2 update.exe`):** `b7757c9dc4d5ee83ef21541676da2b7782f6745115f0da7ab785056bb9d4921d`
 
 > **Note:** `update.exe` is an unsigned self-contained updater — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
 
@@ -21,7 +22,7 @@ Have feedback, a bug report, or a feature request?
 
 ## RVL vs VLC Comparison
 
-| Feature / Aspect | RVL (`v0.6.0`) | VLC (`3.x`) |
+| Feature / Aspect | RVL (`v0.6.2`) | VLC (`3.x`) |
 | --- | --- | --- |
 | **Rendering & HDR Engine** | 🟢 `libmpv` + `libplacebo` (`gpu-next`, D3D11/Vulkan), native HDR10/HLG/DV passthrough & calibrated tone-mapping | Basic HDR support; noticeably dimmer/flatter HDR tone-mapping |
 | **Auto Display Profiling** | 🟢 Reads EDID + DisplayConfig ACI2 + DXGI + offline `panels_db.json` (10 verified panels, auto gamut/nits/contrast/WCG detection) | None (manual only) |
@@ -33,19 +34,57 @@ Have feedback, a bug report, or a feature request?
 | **Equalizer & Audio DSP** | 🟢 32-bit float chain, 20-band ISO / 10-band VLC EQ (optional 2-Pass), auto headroom, compressor, DRC, dialogue boost, virtual bass, M/S widener / BS2B, `soxr` resampler, `-0.8 dBTP` true-peak limiter | 10-band EQ (2-Pass), basic compressor & spatializer |
 | **Bit-Perfect Audio** | 🟢 WASAPI Exclusive mode + HDMI bitstream passthrough (`AC-3`, `E-AC-3`, `DTS`, `DTS-HD`, `TrueHD`) | WASAPI output; limited bit-perfect isolation |
 | **Music View & Synced Lyrics** | 🟢 Adaptive Music/Video UI, Liquid Glass design, waveform seekbar, album-art backdrop, synced lyrics with duet alignment & Lyrics Focus mode, mini player | Minimal audio UI; no built-in synced lyrics |
-| **Subtitles** | 🟢 Light-yellow default, `Ctrl+Wheel` resize (text & PGS/VobSub image subs via `sub-scale`), DPI/letterbox-aware drag, HDR peak cap, dual subtitles, encoding detection | Good subtitle support + online download extension |
-| **Offline AI Subtitles** | 🟢 Optional `faster-whisper` transcription & `NLLB-200` offline translation (zero cloud APIs) | None built-in |
+| **Subtitles** | 🟢 Light-yellow default, `Ctrl+Wheel` resize (text & PGS/VobSub image subs via `sub-scale`), DPI/letterbox-aware drag, HDR peak cap, dual subtitles, encoding detection, **FFT Audio-to-Subtitle Auto-Sync & FPS drift repair**, **free online library search & safe `.zip` import** | Good subtitle support + online download extension |
+| **Offline AI Subtitles** | 🟢 Full AI runtime bundled (`faster-whisper` + `NLLB-200` + `Silero VAD v6`): 100% offline speech-to-text, live ahead-of-playhead captions, and dual-language translation (zero cloud APIs) | None built-in |
 | **Diagnostics (Stats for Nerds)** | 🟢 Full 2-column live HUD (`Ctrl+Shift+I`, **305 fields** across 12 sections: peak/RMS/crest/clip, display profiler, HDR meta, DSP path, CPU/RAM) + live bitrate popup | Basic Codec/Statistics dialog |
 | **Built-in Media Tools** | 🟢 Trim (`I`/`O`), Convert Queue (NVENC/QSV/AMF), Extract Audio, Frame Compare (`PSNR`/`SSIM`), Screen/Webcam Recording | Basic Convert/Stream & Record |
 | **Library & Seek Previews** | 🟢 SQLite library, watched folders, favorites, Continue Watching, hover keyframe/sprite thumbnails | Basic media library; no hover seek thumbnails |
-| **UI & Windows 11 Integration** | 🟢 Dark Windows 11 Acrylic/Mica glass + optional iOS Liquid Glass video style, SMTC, Taskbar progress & buttons, Jump Lists, Touch Mode | Classic Win32 UI |
-| **Privacy** | 🟢 100% offline by design (no telemetry, no network playback, no online lookups) | Offline by default (optional network/metadata fetches) |
-| **App Size (Installed)** | `566.1 MB` (`242.4 MB` updater; optional AI pack excluded) | 🟢 `~160–180 MB` |
+| **UI & Windows 11 Integration** | 🟢 Dark Windows 11 Acrylic/Mica glass + optional iOS Liquid Glass video style, **solid opaque stacked popups/dialogs**, SMTC, Taskbar progress & buttons, Jump Lists, Touch Mode | Classic Win32 UI |
+| **Privacy** | 🟢 100% offline by design (no telemetry, no network playback; online subtitle searches/API run only when you click) | Offline by default (optional network/metadata fetches) |
+| **App Size (Installed)** | `697.2 MB` (`282.5 MB` updater; full AI runtime included, models optional) | 🟢 `~160–180 MB` |
 | **Cold Launch / Idle RAM** | `2.43 s` cold launch / `109.3 MB` idle RAM | 🟢 Faster (~0.3–0.5 s) / lower RAM |
 | **Streaming & Casting** | None (offline-only by design) | 🟢 HTTP/RTSP/HLS/Chromecast/DLNA |
 | **DVD / Blu-ray Interactive Menus** | Not supported (direct title playback only) | 🟢 Full DVD & basic Blu-ray menu support |
 | **Platforms** | Windows 10/11 (64-bit) only | 🟢 Windows, macOS, Linux, Android, iOS |
 | **Code Signing / Adoption** | Unsigned updater (SHA-256 provided); new project | 🟢 Signed & battle-tested worldwide |
+
+---
+
+## Offline AI Packs — Download, Integration & Models
+
+The complete offline AI runtime (`faster-whisper`, `ctranslate2`, `onnxruntime`, `tokenizers`, `sentencepiece`, and `silero_vad_v6.onnx`) is **bundled inside RVL v0.6.2+**. Model weights (`74.5 MB` – `2.88 GB`) are downloaded separately once so you only install what you need (and GitHub limits single release assets to 2 GB).
+
+Full guide, folder layouts, pipeline diagram & SHA-256 checksums: **[docs/AI_PACKS.md](docs/AI_PACKS.md)**
+
+### 3 Ways to Install AI Packs in RVL
+1. **Inside RVL (Recommended):** Open **Tools → Preferences → AI Pack** → tick **Enable AI Subtitles & Offline Translation Pack** → select a model → click **Download Selected Model (Verified)** → **OK**.
+2. **One-Command PowerShell Script ([`scripts/download_ai_pack.ps1`](scripts/download_ai_pack.ps1)):**
+   ```powershell
+   # Recommended Starter Pack (~971 MB): tiny + base + base.en + nllb-200-distilled-600M
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\download_ai_pack.ps1 -Model starter
+
+   # Or install a single model (tiny, base, base.en, small, small.en, medium, large-v3-turbo, large-v3, nllb-200-distilled-600M)
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\download_ai_pack.ps1 -Model small.en
+
+   # Add -Portable if using portable.txt (saves under .\data\models instead of %APPDATA%\RVL\models)
+   ```
+3. **Manual Offline Import:** Download a model folder from HuggingFace (links in [docs/AI_PACKS.md](docs/AI_PACKS.md)) → click **Preferences → AI Pack → Import Model Folder from Disk...** (or copy into `%APPDATA%\RVL\models\<model_id>\`).
+
+### Model Comparison — How Each Works, Best Use Case & Accuracy
+
+| Model | Download | Params / Layers | Speed (vs `large-v3`) | Published Accuracy (`~100% − WER`, Clean / Noisy)* | Best Effective Use Case & Direct Download |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`tiny`** | 74.5 MB | 39M · 4/4 | ~10× | ~94.6% / ~89.0% | Live Ahead-of-Playhead previews & low-RAM laptops — [HuggingFace](https://huggingface.co/Systran/faster-whisper-tiny) |
+| **`base`** | 141 MB | 74M · 6/6 | ~7× | ~95.9% / ~92.0% | Default balanced multilingual movies & anime — [HuggingFace](https://huggingface.co/Systran/faster-whisper-base) |
+| **`base.en`** | 140.9 MB | 74M · 6/6 (EN) | ~7× | ~96%+ / ~92.5% | Fast English-only movies, podcasts & lectures — [HuggingFace](https://huggingface.co/Systran/faster-whisper-base.en) |
+| **`small`** | 464 MB | 244M · 12/12 | ~4× | ~97.0% / ~94.3% | Clear punctuation & names on multilingual films — [HuggingFace](https://huggingface.co/Systran/faster-whisper-small) |
+| **`small.en`** | 463.6 MB | 244M · 12/12 (EN) | ~4× | ~97.2%+ / ~94.8% | **Best CPU daily driver for English movies/TV** — [HuggingFace](https://huggingface.co/Systran/faster-whisper-small.en) |
+| **`medium`** | 1.43 GB | 769M · 24/24 | ~2× | ~97.3% / ~95.0% | Heavy film scores, accents & foreign films — [HuggingFace](https://huggingface.co/Systran/faster-whisper-medium) |
+| **`large-v3-turbo`** | 1.51 GB | 809M · 32 enc / 4 dec | ~8× | **~97.9–98.4% / ~95.8–96.3%** | **Accuracy-to-speed champion (99+ langs, transcribe)** — [HuggingFace](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) |
+| **`large-v3`** | 2.88 GB | 1,550M · 32/32 | 1× | **~98.2% / ~95.8%** | Max fidelity & direct speech-to-English translate (GPU best) — [HuggingFace](https://huggingface.co/Systran/faster-whisper-large-v3) |
+| **`nllb-200-distilled-600M`** | 615 MB | 600M Seq2Seq INT8 | Batched CPU | Machine Translation (non-WER) | Offline Dual Subtitles in 14+ langs (Hindi, Telugu, Tamil, Spanish, etc.) — [HuggingFace](https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8) |
+
+*\*Approximate `100% − WER` from published OpenAI Whisper / LibriSpeech English benchmarks (Clean studio vs. Other noisy/accented speech). Real movies with loud music or overlapping speakers vary.*
 
 ---
 
@@ -70,7 +109,7 @@ Have feedback, a bug report, or a feature request?
 
 ### 4. Subtitles & Optional Offline AI Pack
 - **Styling & Interaction:** Light-yellow default captions, live **drag-to-reposition** using DPI- and letterbox-aware `osd-dimensions` hitboxes (with hover `SizeVerCursor` cue and 1:1 tracking), **`Ctrl+Wheel` resizing** for both text subtitles (`sub-font-size`) and Blu-ray image subtitles (`PGS`/`VobSub` via `sub-scale`), HDR subtitle peak luminance cap (`203 nits` default, `100–400 nits`), black-bar placement (`sub-use-margins`), dual subtitles, encoding auto-detection (`UTF-8`/`UTF-16`/`charset-normalizer`), and conversion for `.sub` (MicroDVD/SubViewer), `.smi` (SAMI), and `.ttml`/`.dfxp`.
-- **Optional Offline AI Pack (`faster-whisper` + `NLLB-200`):** Excluded from the base bundle to keep installs compact. When installed separately, supports local HuggingFace download or disk import, batch `.srt`/`.vtt` transcription, Whisper Translate-to-English, live ahead-of-playhead transcription, offline NLLB translation as dual subtitles, and an inline cue editor.
+- **Offline AI Pack (`faster-whisper` + `NLLB-200` + `Silero VAD v6`), Auto-Sync & Free Online Libraries:** Runtime bundled in v0.6.2+ with SHA-256-verified HuggingFace downloads or disk import, batch `.srt`/`.vtt` transcription, Whisper Translate-to-English, live ahead-of-playhead captions, glossary prompts, smart 2-line wrapping, offline NLLB dual-subtitle translation, **FFT audio-to-subtitle auto-sync with FPS drift detection**, and one-click browser search / safe `.zip` import across 7 free subtitle libraries (plus optional user-supplied OpenSubtitles.com REST API key). See [docs/AI_PACKS.md](docs/AI_PACKS.md).
 
 ### 5. Telemetry, Tools, Library & Windows 11 Integration
 - **Full Stats for Nerds (`Ctrl+Shift+I`):** Adaptive 2-column translucent glass HUD displaying **305 live telemetry fields across 12 sections** (Media & Container, Video Stream & Decoder, Timing/Drops/Sync, Display Profiler & Hardware, HDR/Colorimetry/Picture, Renderer/GPU/Shaders, Subtitles, Selected Audio Track, Audio Output & WASAPI, Audio DSP/EQ & live `@peak:astats` Peak/RMS/Crest/Clip meters, Cache/Demuxer, and Win32 Process/System CPU & RAM) — plus a compact status badge popup with live **video and audio output bitrates**.
@@ -115,8 +154,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_release.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\msix\build_msix.ps1
 ```
 Outputs in `dist\`:
-- `dist\RVL\RVL.exe` (PyInstaller onedir bundle — `566.1 MB` total including `bin\ffmpeg.exe`, `libmpv-2.dll`, `shaders\`, `assets\`, `THIRD_PARTY_NOTICES.md`)
-- `dist\update.exe` (Standalone self-contained updater executable, `242.4 MB`, also copied to your `Downloads` folder)
+- `dist\RVL\RVL.exe` (PyInstaller onedir bundle — `697.2 MB` total including full offline AI runtime, `bin\ffmpeg.exe`, `libmpv-2.dll`, `shaders\`, `assets\`, `THIRD_PARTY_NOTICES.md`)
+- `dist\update.exe` (Standalone self-contained updater executable, `282.5 MB`, also copied to your `Downloads` folder)
 - `dist\RVL-Setup.exe` (Native Windows Setup wizard / uninstaller)
 - `dist\SHA256SUMS.txt` (Published SHA-256 checksums for built artifacts)
 - `installer\RVL.iss` (Inno Setup 6 script with file-association checkboxes and Explorer `'Play with RVL'` / `'Add to RVL playlist'` context menu verbs; compiled if `ISCC.exe` is installed)
