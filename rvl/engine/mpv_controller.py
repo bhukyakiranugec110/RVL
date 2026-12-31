@@ -1395,7 +1395,7 @@ class MpvController(QObject):
             return matching_streams[tid - 1]
         return None
 
-    def add_subtitle_file(self, sub_path: str, as_secondary: bool = False) -> bool:
+    def add_subtitle_file(self, sub_path: str, as_secondary: bool = False, silent: bool = False) -> bool:
         norm = normalize_local_target(sub_path)
         if norm is None:
             return False
@@ -1404,6 +1404,29 @@ class MpvController(QObject):
             prepared = prepare_subtitle_for_mpv(
                 norm, auto_detect_encoding=self.config.subtitles.auto_detect_encoding, fps=fps
             )
+            prep_cmp = str(Path(prepared).resolve()).lower()
+            tracks = self.get_prop("track-list", []) or []
+            existing_tid = None
+            for t in tracks:
+                if t.get("type") != "sub" or not t.get("external"):
+                    continue
+                ext_fn = t.get("external-filename") or ""
+                try:
+                    if ext_fn and str(Path(ext_fn).resolve()).lower() == prep_cmp:
+                        existing_tid = t.get("id")
+                        break
+                except Exception:
+                    continue
+
+            if existing_tid is not None:
+                # Reload in place to prevent duplicate tracks and on-screen banner spam during live AI subtitling
+                self.player.command("sub-reload", existing_tid)
+                if not as_secondary:
+                    self.set_prop("sid", existing_tid)
+                if not silent:
+                    self.show_osd(f"Reloaded subtitle: {Path(norm).name}")
+                return True
+
             mode = "auto" if as_secondary else "select"
             self.player.command("sub-add", prepared, mode)
             if as_secondary:
@@ -1413,7 +1436,8 @@ class MpvController(QObject):
                     self.set_prop("secondary-sid", sub_ids[-1])
                     self.config.subtitles.dual_enabled = True
                     self.set_prop("secondary-sub-visibility", True)
-            self.show_osd(f"Loaded {'secondary ' if as_secondary else ''}subtitle: {Path(norm).name}")
+            if not silent:
+                self.show_osd(f"Loaded {'secondary ' if as_secondary else ''}subtitle: {Path(norm).name}")
             return True
         except Exception as exc:
             self.error_occurred.emit(f"Failed to load subtitle: {exc}")

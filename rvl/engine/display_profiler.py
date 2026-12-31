@@ -47,7 +47,9 @@ PANEL_CLASS_LABELS: dict[str, str] = {
     "ips_p3": "IPS LCD (Wide Gamut / DCI-P3)",
     "va": "VA LCD (High Contrast)",
     "miniled": "Mini-LED FALD HDR LCD",
-    "oled": "OLED / QD-OLED / WOLED",
+    "oled": "OLED (Laptop / General)",
+    "woled": "WOLED (Desktop Monitor / TV)",
+    "qd_oled": "QD-OLED (Flagship Monitor)",
 }
 
 PANEL_CLASS_SHORT: dict[str, str] = {
@@ -57,6 +59,8 @@ PANEL_CLASS_SHORT: dict[str, str] = {
     "va": "VA LCD",
     "miniled": "Mini-LED",
     "oled": "OLED",
+    "woled": "WOLED",
+    "qd_oled": "QD-OLED",
 }
 
 # Research-backed libplacebo / mpv hardware parameters per panel technology.
@@ -207,6 +211,54 @@ PANEL_TUNING_PRESETS: dict[str, dict[str, Any]] = {
             "sharpen": 0.12,
         },
     },
+    "woled": {
+        "contrast": -1,
+        "peak_dark": 203,
+        "peak_normal": 300,
+        "peak_bright": 450,
+        "trc_dark": "bt.1886",
+        "trc_normal": "bt.1886",
+        "trc_bright": "gamma2.2",
+        "tone_mapping": "bt.2390",
+        "hdr_peak_percentile": 99.995,
+        "hdr_contrast_recovery": 0.05,
+        "hdr_contrast_smoothness": 3.5,
+        "gamut_mapping_mode": "perceptual",
+        "deband": (2, 30.0, 16.0, 10.0),
+        "cinema_shader": {
+            "hdr_shadow_lift": 0.02,
+            "hdr_bright_boost": 0.14,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.06,
+            "vibrance": 0.04,
+            "adaptive_dr": 0.08,
+            "sharpen": 0.12,
+        },
+    },
+    "qd_oled": {
+        "contrast": -1,
+        "peak_dark": 250,
+        "peak_normal": 400,
+        "peak_bright": 500,
+        "trc_dark": "bt.1886",
+        "trc_normal": "bt.1886",
+        "trc_bright": "gamma2.2",
+        "tone_mapping": "st2094-40",
+        "hdr_peak_percentile": 99.995,
+        "hdr_contrast_recovery": 0.0,
+        "hdr_contrast_smoothness": 3.5,
+        "gamut_mapping_mode": "perceptual",
+        "deband": (2, 28.0, 14.0, 10.0),
+        "cinema_shader": {
+            "hdr_shadow_lift": 0.0,
+            "hdr_bright_boost": 0.10,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.04,
+            "vibrance": 0.0,
+            "adaptive_dr": 0.06,
+            "sharpen": 0.10,
+        },
+    },
 }
 
 _CACHE_LOCK = threading.Lock()
@@ -225,9 +277,7 @@ def invalidate_display_profiler_cache() -> None:
 
 
 def _load_panels_db() -> dict[str, dict[str, Any]]:
-    global _PANEL_DB_CACHE
-    if _PANEL_DB_CACHE is not None:
-        return _PANEL_DB_CACHE
+    """Read compact built-in fallback panel DB on demand (zero permanent catalog RAM cache)."""
     db_path = get_resource_path("assets", "panels_db.json")
     data: dict[str, dict[str, Any]] = {}
     try:
@@ -240,8 +290,38 @@ def _load_panels_db() -> dict[str, dict[str, Any]]:
                         data[str(k).strip().upper()] = dict(v)
     except Exception:
         pass
-    _PANEL_DB_CACHE = data
     return data
+
+
+def _lookup_panel_entry(pnp_id: str) -> dict[str, Any] | None:
+    """Low-RAM lookup: check single cached JSON (~0.6 KB) first, then compact built-in fallback."""
+    pid = (pnp_id or "").strip().upper()
+    if not pid:
+        return None
+    # 1. On-demand cached panel profile downloaded from RVL GitHub (~0.6 KB, zero catalog RAM bloat)
+    try:
+        import os
+
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            cached = Path(appdata) / "RVL" / "panels_cache" / f"{pid}.json"
+            if cached.is_file():
+                data = json.loads(cached.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("panel_class") in PANEL_TUNING_PRESETS:
+                    return data
+    except Exception:
+        pass
+    # 2. Portable data/panels_cache check beside exe
+    try:
+        portable_cached = get_resource_path("data", "panels_cache", f"{pid}.json")
+        if portable_cached.is_file():
+            data = json.loads(portable_cached.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("panel_class") in PANEL_TUNING_PRESETS:
+                return data
+    except Exception:
+        pass
+    # 3. Minimal built-in fallback DB (10 core entries only)
+    return _load_panels_db().get(pid)
 
 
 # ---------------- CIE 1931 Polygon Intersection Coverage Math ----------------
@@ -842,7 +922,7 @@ def query_display_capabilities(
     gdi_name = str(bundle["gdi_name"] or "")
 
     pnp_id = str(tinfo.get("pnp_id") or edid.pnp_id or "").upper()
-    db_entry = _load_panels_db().get(pnp_id)
+    db_entry = _lookup_panel_entry(pnp_id)
     friendly = str(tinfo.get("friendly_name") or edid.friendly_name or (db_entry or {}).get("model") or "")
     is_internal = bool(tinfo.get("is_internal", False))
     refresh_hz = float(tinfo.get("refresh_hz") or 60.0)

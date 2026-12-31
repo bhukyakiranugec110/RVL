@@ -79,8 +79,10 @@ class HeroCoverWidget(QWidget):
         self._accent = QColor("#FF3D9A")
         self._accent2 = QColor("#8B2CF5")
 
+        from rvl.ui.tokens import hz_frame_interval_ms, query_widget_refresh_hz
+
         self._spin_timer = QTimer(self)
-        self._spin_timer.setInterval(33)
+        self._spin_timer.setInterval(hz_frame_interval_ms(query_widget_refresh_hz(self), max_hz=180.0, fallback_ms=16))
         self._spin_timer.timeout.connect(self._tick_spin)
 
         self._scale_anim = QPropertyAnimation(self, b"coverScale", self)

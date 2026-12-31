@@ -367,12 +367,15 @@ VK_MEDIA_STOP = 0xB2
 VK_MEDIA_PLAY_PAUSE = 0xB3
 
 
-def apply_win11_window_style(hwnd: int, dark: bool, backdrop: str = "mica") -> None:
+def apply_win11_window_style(hwnd: int, dark: bool, backdrop: str = "acrylic") -> None:
     """Apply Windows 11 immersive dark titlebar, rounded corners, and Mica/Acrylic backdrop."""
     if sys.platform != "win32" or not hwnd:
         return
     try:
         dwm = ctypes.windll.dwmapi
+        bd = str(backdrop or "acrylic").strip().lower()
+        if bd not in ("mica", "acrylic", "none"):
+            bd = "acrylic"
         dark_val = ctypes.c_int(1 if dark else 0)
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark_val), 4)
 
@@ -380,7 +383,7 @@ def apply_win11_window_style(hwnd: int, dark: bool, backdrop: str = "mica") -> N
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(corner), 4)
 
         sb_map = {"mica": DWMSBT_MAINWINDOW, "acrylic": DWMSBT_TRANSIENTWINDOW, "none": DWMSBT_NONE}
-        sb_val = ctypes.c_int(sb_map.get(backdrop, DWMSBT_NONE))
+        sb_val = ctypes.c_int(sb_map.get(bd, DWMSBT_TRANSIENTWINDOW))
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(sb_val), 4)
         # Update Windows 11 caption bar color so switching Mica / Acrylic / Solid gives visible titlebar feedback.
         DWMWA_CAPTION_COLOR = 35
@@ -389,7 +392,7 @@ def apply_win11_window_style(hwnd: int, dark: bool, backdrop: str = "mica") -> N
             "acrylic": 0x000B0706,  # #06070B deep Acrylic
             "none": 0x00201614,     # #141620 solid matte
         }
-        cap_col = ctypes.c_uint32(cap_map.get(backdrop, 0x0018100D))
+        cap_col = ctypes.c_uint32(cap_map.get(bd, 0x000B0706))
         dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), DWMWA_CAPTION_COLOR, ctypes.byref(cap_col), 4)
     except Exception:
         pass

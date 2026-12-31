@@ -181,11 +181,13 @@ class VideoSurface(QWidget):
         self._touch_mode: bool = False
         self._sub_hit_test: Callable[[int, int], bool] | None = None
 
-        # Coalesce rapid resize bursts during fullscreen transitions / window drags
+        from rvl.ui.tokens import query_widget_refresh_hz
+
+        # Coalesce rapid resize bursts during fullscreen transitions / window drags (snappier on 120-240 Hz)
         self._pending_size: QSize | None = None
         self._resize_coalesce_timer = QTimer(self)
         self._resize_coalesce_timer.setSingleShot(True)
-        self._resize_coalesce_timer.setInterval(25)
+        self._resize_coalesce_timer.setInterval(12 if query_widget_refresh_hz(self) >= 110.0 else 25)
         self._resize_coalesce_timer.timeout.connect(self._emit_resize_settled)
 
     def set_touch_mode(self, enabled: bool) -> None:

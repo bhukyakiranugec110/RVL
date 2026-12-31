@@ -70,7 +70,8 @@ from rvl.engine.subtitle_utils import (
 class AISubtitleDialog(QDialog):
     """Unified dialog: Offline Whisper AI Subtitles, Audio Auto-Sync & Repair, Free Online Libraries."""
 
-    subtitle_generated = Signal(str, bool)  # path, as_secondary
+    subtitle_generated = Signal(str, bool)  # path, as_secondary (final load)
+    live_subtitle_updated = Signal(str, bool)  # path, as_secondary (silent sub-reload)
     sub_delay_requested = Signal(float)  # seconds (for live mpv sub-delay)
     open_preferences_requested = Signal(int)  # tab index in PreferencesDialog
     job_completed = Signal(str, str)
@@ -232,12 +233,17 @@ class AISubtitleDialog(QDialog):
         btn_row.addWidget(self.btn_live)
         btn_row.addWidget(self.btn_cancel)
 
+        lbl_tip = QLabel(
+            "Tip: For Hollywood 5.1 movies with loud music/SFX, use small.en or large-v3-turbo (or Tab 3: Online Libraries) for best accuracy & timing."
+        )
+        lbl_tip.setWordWrap(True)
         self.prog = QProgressBar()
         self.lbl_prog = QLabel("Idle")
 
         sf.addRow("Options:", opt_row)
         sf.addRow("Glossary / Output:", extra_row)
         sf.addRow("Actions:", btn_row)
+        sf.addRow("", lbl_tip)
         sf.addRow("Progress:", self.prog)
         sf.addRow("Status:", self.lbl_prog)
         layout.addWidget(stt_box)
@@ -619,6 +625,7 @@ class AISubtitleDialog(QDialog):
         worker.signals.progress.connect(self._on_prog)
         worker.signals.segment_added.connect(self._append_segment_row)
         worker.signals.subtitle_saved.connect(self._on_sub_saved)
+        worker.signals.live_subtitle_updated.connect(self._on_live_sub_updated)
         worker.signals.finished.connect(self._on_live_done)
         QThreadPool.globalInstance().start(worker)
 
@@ -660,6 +667,11 @@ class AISubtitleDialog(QDialog):
         self._last_sub_path = path
         if self.chk_auto_load.isChecked():
             self.subtitle_generated.emit(path, False)
+
+    def _on_live_sub_updated(self, path: str) -> None:
+        self._last_sub_path = path
+        if self.chk_auto_load.isChecked():
+            self.live_subtitle_updated.emit(path, False)
 
     def _on_whisper_done(self, ok: bool, msg: str) -> None:
         self._active_worker = None

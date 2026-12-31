@@ -166,6 +166,31 @@ _os_reduced_motion_cache: tuple[float, bool] | None = None
 _os_transparency_cache: tuple[float, bool] | None = None
 
 
+def hz_frame_interval_ms(refresh_hz: float, *, max_hz: float = 240.0, fallback_ms: int = 16) -> int:
+    """Return optimal QTimer interval (ms) matching a monitor's refresh rate (120->8ms, 180->6ms, 240->4ms)."""
+    try:
+        hz = float(refresh_hz or 0.0)
+    except Exception:
+        hz = 0.0
+    if hz < 24.0:
+        return int(fallback_ms)
+    clamped = max(30.0, min(float(max_hz), hz))
+    return max(4, int(round(1000.0 / clamped)))
+
+
+def query_widget_refresh_hz(widget) -> float:
+    """Query the refresh rate (Hz) of the QScreen containing *widget* (fast Qt native lookup)."""
+    try:
+        scr = widget.screen() if widget is not None else None
+        if scr is not None:
+            hz = float(scr.refreshRate() or 0.0)
+            if hz >= 24.0:
+                return hz
+    except Exception:
+        pass
+    return 60.0
+
+
 def os_prefers_reduced_motion() -> bool:
     """Query Windows SPI_GETCLIENTAREAANIMATION (5s TTL cache) so ambient drift pauses if OS animations are off."""
     global _os_reduced_motion_cache
@@ -216,15 +241,15 @@ def resolve_video_style_tokens(
     reduce_transparency: bool = False,
     reduce_motion: bool = False,
     is_light: bool = False,
-    backdrop: str = "mica",
+    backdrop: str = "acrylic",
     os_transparency: bool | None = None,
     os_reduced_motion: bool | None = None,
 ) -> VideoStyleTokens:
     """Resolve unified material tokens for Part A (Windows) and Part B (iOS Liquid Glass)."""
     style = "ios" if str(app_style or "").strip().lower() == "ios" else "windows"
-    bd = str(backdrop or "mica").strip().lower()
+    bd = str(backdrop or "acrylic").strip().lower()
     if bd not in ("mica", "acrylic", "none"):
-        bd = "mica"
+        bd = "acrylic"
     os_trans = os_prefers_transparency() if os_transparency is None else bool(os_transparency)
     os_red_mot = os_prefers_reduced_motion() if os_reduced_motion is None else bool(os_reduced_motion)
     # "Solid (No Backdrop)" forces solid opaque panels immediately alongside Reduce Transparency.

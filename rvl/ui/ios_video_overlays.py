@@ -1306,7 +1306,7 @@ class IosMenuCapsule(_OwnedGlassWindow):
         lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(2)
         self._buttons: dict[str, _IosIconBtn] = {}
-        for name in ("Media", "Playback", "Audio", "Video", "Subtitle", "Tools", "View", "Personalise", "Help"):
+        for name in ("Media", "Playback", "Audio", "Video", "Subtitle", "Tools", "View", "Defaults", "Personalise", "Help"):
             btn = _IosIconBtn("", name, size=(66, 30), parent=self.card)
             btn.setCheckable(True)
             btn.setFont(ui_font(12, QFont.Weight.DemiBold))
@@ -1323,7 +1323,7 @@ class IosMenuCapsule(_OwnedGlassWindow):
 
     # Width reserved on each side of the top row for the title capsule (left) and the
     # output/effects/more capsule (right) of IosTopBar.
-    _TOP_ROW_SIDE_RESERVE = 400
+    _TOP_ROW_SIDE_RESERVE = 440
 
     def _sync_window_region(self) -> None:
         if not self._apply_dwm or not self.isVisible() or self.card.width() <= 0 or self.card.height() <= 0:
@@ -1356,7 +1356,7 @@ class IosMenuCapsule(_OwnedGlassWindow):
 class _KeycapRow(QPushButton):
     """38px Liquid Glass dropdown row with line icon, label, and keycap shortcut badge."""
 
-    def __init__(self, icon_name: str, label: str, shortcut: str = "", has_submenu: bool = False, checked: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(self, icon_name: str, label: str, shortcut: str = "", has_submenu: bool = False, checked: bool = False, enabled: bool = True, parent: QWidget | None = None) -> None:
         super().__init__("", parent)
         self._ico = icon_name
         self._label = label
@@ -1366,9 +1366,10 @@ class _KeycapRow(QPushButton):
         self._hovered = False
         self._hover_prog = 0.0
         self._motion_enabled = True
+        self.setEnabled(bool(enabled))
         self.setFixedHeight(36)
         self.setMinimumWidth(250)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor)
         self._hover_anim = QPropertyAnimation(self, b"hoverProgress", self)
 
     def _get_hover_prog(self) -> float:
@@ -1450,7 +1451,7 @@ class _KeycapRow(QPushButton):
             draw_line_icon(p, "chevron_right", QRectF(r.right() - 22.0, r.center().y() - 7.0, 14.0, 14.0), _ink_css(170), stroke=1.8)
         lbl_font = ui_font(12, QFont.Weight.Medium)
         p.setFont(lbl_font)
-        p.setPen(_ink(255))
+        p.setPen(_ink(255 if self.isEnabled() else 110))
         avail_w = max(20.0, r.width() - left_x - right_pad)
         disp_lbl = QFontMetrics(lbl_font).elidedText(self._label, Qt.TextElideMode.ElideRight, int(avail_w))
         p.drawText(QRectF(left_x, r.top(), avail_w, r.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, disp_lbl)
@@ -1477,6 +1478,8 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
         self._parent_popup: IosGlassMenuPopup | None = None
         self._outside_filter_installed = False
         self._closing_chain = False
+        self._dismissed_by_action = False
+        self._dismissed_by_switch = False
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         self.card = OwnedGlassCard(material="menu", parent=self)
@@ -1585,8 +1588,11 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
         sep.setStyleSheet("background-color: rgba(255,255,255,26); margin: 4px 8px; border: none;")
         self._lay.addWidget(sep)
 
-    def add_item(self, icon_name: str, label: str, shortcut: str = "", callback: Callable[[], Any] | None = None, *, checked: bool = False, submenu_builder: Callable[[], "IosGlassMenuPopup"] | None = None) -> None:
-        row = _KeycapRow(icon_name, label, shortcut, has_submenu=(submenu_builder is not None), checked=checked, parent=self.card)
+    def add_item(self, icon_name: str, label: str, shortcut: str = "", callback: Callable[[], Any] | None = None, *, checked: bool = False, enabled: bool = True, submenu_builder: Callable[[], "IosGlassMenuPopup"] | None = None) -> None:
+        row = _KeycapRow(icon_name, label, shortcut, has_submenu=(submenu_builder is not None), checked=checked, enabled=enabled, parent=self.card)
+        if not enabled:
+            self._lay.addWidget(row)
+            return
         if submenu_builder is not None:
             def _open_sub() -> None:
                 if self._sub_popup is not None:
@@ -1619,6 +1625,7 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
             row.clicked.connect(_open_sub)
         elif callback is not None:
             def _fire() -> None:
+                self._root_popup()._dismissed_by_action = True
                 self._close_chain()
                 QTimer.singleShot(0, callback)
             row.clicked.connect(_fire)
@@ -1637,7 +1644,7 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
                 "border-radius: 10px; color: #FFFFFF; font-size: 11px; font-weight: 600; }"
                 "QPushButton:hover { background: rgba(255,255,255,40); }"
             )
-            b.clicked.connect(lambda _c=False, f=fn: (self._close_chain(), QTimer.singleShot(0, f)))
+            b.clicked.connect(lambda _c=False, f=fn: (setattr(self._root_popup(), "_dismissed_by_action", True), self._close_chain(), QTimer.singleShot(0, f)))
         row.addWidget(b_in, 1)
         row.addWidget(b_out, 1)
         self._lay.addLayout(row)
@@ -1661,7 +1668,7 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
                 b.setStyleSheet("QPushButton { background: #FFFFFF; color: #111827; border: none; border-radius: 10px; font-weight: 700; }")
             else:
                 b.setStyleSheet("QPushButton { background: rgba(255,255,255,22); color: #FFFFFF; border: 1px solid rgba(255,255,255,34); border-radius: 10px; font-weight: 600; } QPushButton:hover { background: rgba(255,255,255,44); }")
-            b.clicked.connect(lambda _c=False, s=spd: (self._close_chain(), QTimer.singleShot(0, lambda _s=s: on_speed(_s))))
+            b.clicked.connect(lambda _c=False, s=spd: (setattr(self._root_popup(), "_dismissed_by_action", True), self._close_chain(), QTimer.singleShot(0, lambda _s=s: on_speed(_s))))
             grid.addWidget(b, i // 4, i % 4)
         self._lay.addLayout(grid)
 

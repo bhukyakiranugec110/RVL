@@ -667,6 +667,9 @@ class InterfaceConfig:
     appearance_preset: str = "auto"  # auto | aurora | lagoon | sunset_vice
     reduce_transparency: bool = False
     reduce_motion: bool = False
+    apply_startup_defaults: bool = True
+    ask_default_player: bool = True
+    startup_defaults: dict[str, Any] = field(default_factory=dict)
     recent_files: list[str] = field(default_factory=list)
 
 
@@ -971,6 +974,10 @@ class AppConfig:
             cfg.interface.appearance_preset = "auto"
         cfg.interface.reduce_transparency = bool(cfg.interface.reduce_transparency)
         cfg.interface.reduce_motion = bool(cfg.interface.reduce_motion)
+        cfg.interface.apply_startup_defaults = bool(getattr(cfg.interface, "apply_startup_defaults", True))
+        cfg.interface.ask_default_player = bool(getattr(cfg.interface, "ask_default_player", True))
+        if not isinstance(getattr(cfg.interface, "startup_defaults", None), dict):
+            cfg.interface.startup_defaults = {}
         cfg.audio.comp_rms_peak = max(0.0, min(1.0, float(cfg.audio.comp_rms_peak)))
         cfg.audio.comp_attack_ms = max(0.1, min(2000.0, float(cfg.audio.comp_attack_ms)))
         cfg.audio.comp_release_ms = max(1.0, min(9000.0, float(cfg.audio.comp_release_ms)))
@@ -1328,6 +1335,8 @@ class ConfigStore:
                     apply_audio_profile_to_config(cfg.audio, cfg.audio.default_audio_profile)
                 if cfg.video.default_color_profile and cfg.video.profile != "bit_perfect":
                     apply_color_profile_to_config(cfg.video, cfg.video.default_color_profile)
+                if cfg.interface.apply_startup_defaults and cfg.interface.startup_defaults:
+                    apply_saved_startup_defaults(cfg)
                 if needs_migration_persist:
                     cfg.ui_revision = 4
                     try:
@@ -1385,3 +1394,126 @@ class ConfigStore:
             self._last_resume_write = (str(self.resume_path), payload, self.resume_path.stat().st_mtime_ns)
         except OSError:
             self._last_resume_write = None
+
+
+# --- User-Saved Startup Defaults Helpers ---
+
+_PROTECTED_INTERFACE_KEYS = {
+    "startup_defaults",
+    "apply_startup_defaults",
+    "ask_default_player",
+    "recent_files",
+    "last_open_dir",
+}
+
+_VIDEO_GEOMETRY_KEYS = ("crop", "aspect_override", "panscan", "rotate", "hflip", "vflip", "unscaled")
+
+_AUDIO_EQ_KEYS = (
+    "eq_enabled",
+    "eq_preset_name",
+    "eq_bands_count",
+    "eq_freq_mode",
+    "eq_2pass",
+    "preamp_db",
+    "eq_bands",
+    "eq_engine",
+)
+
+
+def _apply_filtered_fields(target: Any, data: dict[str, Any], *, skip: set[str] | None = None) -> None:
+    if not isinstance(data, dict):
+        return
+    for k, val in data.items():
+        if skip and k in skip:
+            continue
+        if not hasattr(target, k):
+            continue
+        cur = getattr(target, k)
+        if isinstance(val, list) and isinstance(cur, list):
+            setattr(target, k, list(val))
+        elif isinstance(val, dict) and isinstance(cur, dict):
+            setattr(target, k, dict(val))
+        else:
+            setattr(target, k, val)
+
+
+def save_section_default(config: AppConfig, section: str, extra: dict[str, Any] | None = None) -> None:
+    """Snapshot the requested settings section into config.interface.startup_defaults."""
+    store = config.interface.startup_defaults
+    if not isinstance(store, dict):
+        store = {}
+        config.interface.startup_defaults = store
+
+    if section == "video":
+        d = asdict(config.video)
+        for k in _VIDEO_GEOMETRY_KEYS:
+            d.pop(k, None)
+        store["video"] = d
+    elif section == "video_geometry":
+        store["video_geometry"] = {k: getattr(config.video, k) for k in _VIDEO_GEOMETRY_KEYS}
+    elif section == "audio":
+        store["audio"] = asdict(config.audio)
+    elif section == "audio_eq":
+        store["audio_eq"] = {
+            k: (list(getattr(config.audio, k)) if isinstance(getattr(config.audio, k), list) else getattr(config.audio, k))
+            for k in _AUDIO_EQ_KEYS
+        }
+    elif section == "subtitles":
+        store["subtitles"] = asdict(config.subtitles)
+    elif section == "interface":
+        d = asdict(config.interface)
+        for k in _PROTECTED_INTERFACE_KEYS:
+            d.pop(k, None)
+        store["interface"] = d
+    elif section == "playback":
+        store["playback"] = dict(extra or {})
+    elif section == "all":
+        save_section_default(config, "video")
+        save_section_default(config, "video_geometry")
+        save_section_default(config, "audio")
+        save_section_default(config, "subtitles")
+        save_section_default(config, "interface")
+        if extra is not None:
+            save_section_default(config, "playback", extra)
+
+
+def clear_section_default(config: AppConfig, section: str) -> None:
+    store = config.interface.startup_defaults
+    if not isinstance(store, dict):
+        return
+    if section == "all":
+        store.clear()
+    else:
+        store.pop(section, None)
+
+
+def apply_saved_startup_defaults(config: AppConfig, sections: list[str] | tuple[str, ...] | None = None) -> list[str]:
+    """Apply saved startup defaults onto *config* and return the list of section names applied."""
+    store = config.interface.startup_defaults
+    if not isinstance(store, dict) or not store:
+        return []
+    wanted = set(sections) if sections is not None else set(store.keys())
+    applied: list[str] = []
+
+    if "video" in wanted and isinstance(store.get("video"), dict):
+        _apply_filtered_fields(config.video, store["video"], skip=set(_VIDEO_GEOMETRY_KEYS))
+        applied.append("video")
+    if "video_geometry" in wanted and isinstance(store.get("video_geometry"), dict):
+        _apply_filtered_fields(config.video, store["video_geometry"])
+        applied.append("video_geometry")
+    if "audio" in wanted and isinstance(store.get("audio"), dict):
+        _apply_filtered_fields(config.audio, store["audio"])
+        applied.append("audio")
+    if "audio_eq" in wanted and isinstance(store.get("audio_eq"), dict):
+        _apply_filtered_fields(config.audio, store["audio_eq"])
+        applied.append("audio_eq")
+    if "subtitles" in wanted and isinstance(store.get("subtitles"), dict):
+        _apply_filtered_fields(config.subtitles, store["subtitles"])
+        applied.append("subtitles")
+    if "interface" in wanted and isinstance(store.get("interface"), dict):
+        _apply_filtered_fields(config.interface, store["interface"], skip=_PROTECTED_INTERFACE_KEYS)
+        applied.append("interface")
+    if "playback" in wanted and isinstance(store.get("playback"), dict):
+        applied.append("playback")
+    return applied
+

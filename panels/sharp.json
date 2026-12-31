@@ -1,0 +1,89 @@
+{
+  "vendor": "SHP",
+  "panels": {
+    "SHP14D0": {
+      "model": "Sharp 90T02-LQ156R1",
+      "tier": "high",
+      "panel_class": "ips_p3",
+      "peak_nits": 465,
+      "contrast_ratio": 1740,
+      "srgb_pct": 100,
+      "dci_p3_pct": 95,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": true,
+      "notes": "15.6-in FHD+ IGZO IPS (Dell XPS 15 9510)",
+      "source": "LaptopMedia"
+    },
+    "SHP152C": {
+      "model": "Sharp LQ156M1JW25",
+      "tier": "high",
+      "panel_class": "ips_standard",
+      "peak_nits": 334,
+      "contrast_ratio": 1130,
+      "srgb_pct": 99,
+      "dci_p3_pct": 74,
+      "bits_per_color": 8,
+      "refresh_hz": 300,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 300 Hz IGZO IPS (ROG Strix G15 / Zephyrus Duo 15 SE)",
+      "source": "LaptopMedia"
+    },
+    "SHP14E2": {
+      "model": "Sharp T6YM4-LQ140M1",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 305,
+      "contrast_ratio": 1800,
+      "srgb_pct": 99,
+      "dci_p3_pct": 73,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "14.0-in FHD IGZO IPS (Dell Latitude 7430 2-in-1)",
+      "source": "LaptopMedia"
+    },
+    "SHP14A2": {
+      "model": "Sharp LQ140M1-2T3C8",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 321,
+      "contrast_ratio": 1630,
+      "srgb_pct": 99,
+      "dci_p3_pct": 73,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "14.0-in FHD IGZO IPS (Dell Latitude 7400 2-in-1)",
+      "source": "LaptopMedia"
+    },
+    "SHP1542": {
+      "model": "Sharp XWXRY-LQ140M1",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 273,
+      "contrast_ratio": 1600,
+      "srgb_pct": 99,
+      "dci_p3_pct": 72,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "14.0-in FHD IPS (Dell Latitude 3420)",
+      "source": "LaptopMedia"
+    },
+    "SHP14CB": {
+      "model": "Sharp XGFJ0-LQ134N1",
+      "tier": "high",
+      "panel_class": "ips_p3",
+      "peak_nits": 570,
+      "contrast_ratio": 1670,
+      "srgb_pct": 100,
+      "dci_p3_pct": 90,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": true,
+      "notes": "13.4-in FHD+ IGZO IPS (Dell XPS 13 9300)",
+      "source": "LaptopMedia"
+    }
+  }
+}

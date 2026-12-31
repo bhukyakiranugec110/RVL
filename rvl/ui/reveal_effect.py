@@ -102,7 +102,7 @@ class OwnedGlassCard(QFrame):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-        # Coalesce mouse-move repaints to ~60Hz (analogous to requestAnimationFrame)
+        # Coalesce mouse-move repaints to native monitor refresh rate (120Hz->8ms, 180Hz->6ms, 240Hz->4ms)
         self._raf_timer = QTimer(self)
         self._raf_timer.setSingleShot(True)
         self._raf_timer.setInterval(16)
@@ -166,6 +166,9 @@ class OwnedGlassCard(QFrame):
             self._animate_glow(0.0, 220)
             return
         if not self._raf_timer.isActive():
+            from rvl.ui.tokens import hz_frame_interval_ms, query_widget_refresh_hz
+
+            self._raf_timer.setInterval(hz_frame_interval_ms(query_widget_refresh_hz(self)))
             self._raf_timer.start()
         if self._glow_intensity < 0.99:
             self._animate_glow(1.0, 140)

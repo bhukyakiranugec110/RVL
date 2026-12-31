@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-31",
+  "description": "RVL tiered on-demand display panel profile index. Only the single matching vendor shard (~1-3 KB) is fetched on user click.",
+  "vendor_shards": {
+    "LGD": "lg.json",
+    "BOE": "boe.json",
+    "AUO": "auo.json",
+    "CMN": "innolux.json",
+    "SDC": "samsung_oled.json",
+    "SHP": "sharp.json"
+  },
+  "monitor_match_rules": [
+    { "keywords": ["qd-oled", "qdoled", "aw3423", "aw2725", "fo32u2", "g80sd", "g8 oled"], "panel_class": "qd_oled", "tier": "flagship", "peak_nits": 1000, "contrast_ratio": -1, "srgb_pct": 100, "dci_p3_pct": 99, "bits_per_color": 10, "hdr_capable": true },
+    { "keywords": ["woled", "27gr95", "27gs95", "pg27aqdm", "c2", "c3", "c4", "oled"], "panel_class": "woled", "tier": "flagship", "peak_nits": 800, "contrast_ratio": -1, "srgb_pct": 100, "dci_p3_pct": 98, "bits_per_color": 10, "hdr_capable": true },
+    { "keywords": ["mini-led", "miniled", "hdr1000", "hdr1400", "pg32uqx", "neo g7", "neo g8", "gp27u"], "panel_class": "miniled", "tier": "flagship", "peak_nits": 1000, "contrast_ratio": 8000, "srgb_pct": 100, "dci_p3_pct": 96, "bits_per_color": 10, "hdr_capable": true },
+    { "keywords": ["odyssey g7", "odyssey g6", "odyssey g5", "va ", "curved va"], "panel_class": "va", "tier": "high", "peak_nits": 400, "contrast_ratio": 3000, "srgb_pct": 99, "dci_p3_pct": 92, "bits_per_color": 8, "hdr_capable": true },
+    { "keywords": ["27gp850", "27gl850", "nano ips", "ultragear", "s2721dgf", "m27q", "g27q", "fast ips"], "panel_class": "ips_p3", "tier": "high", "peak_nits": 400, "contrast_ratio": 1000, "srgb_pct": 100, "dci_p3_pct": 95, "bits_per_color": 10, "hdr_capable": true }
+  ],
+  "total_verified_panels": 44
+}

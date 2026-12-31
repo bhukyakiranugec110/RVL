@@ -31,7 +31,7 @@ from rvl.engine.subtitle_utils import SubtitleSegment
 
 
 def test_ai_defaults_and_catalog_v061() -> None:
-    assert __version__ == "0.6.2"
+    assert __version__ == "0.6.7"
     cfg = AppConfig()
     assert cfg.ai.enabled is True
     assert cfg.ai.auto_load_generated_subs is True
@@ -211,3 +211,51 @@ def test_compute_opensubtitles_hash(tmp_path: Path) -> None:
     h = compute_opensubtitles_hash(big)
     assert h is not None and len(h) == 16
     assert int(h, 16) > 0
+
+
+def test_51_dialogue_filter_word_bounds_and_silent_sub_reload(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from rvl.ai.transcriber import _build_dialogue_audio_filter, _seg_word_bounds
+    from rvl.engine.mpv_controller import MpvController
+
+    # 5.1/7.1 surround mixes prioritize Center (FC) dialogue and drop booming LFE
+    af_51 = _build_dialogue_audio_filter(6, "5.1(side)")
+    assert "0.72*FC" in af_51 and "LFE" not in af_51
+    af_20 = _build_dialogue_audio_filter(2, "stereo")
+    assert af_20 == "highpass=f=110,lowpass=f=7600"
+
+    # Spoken-word bounds eliminate Whisper's 2-4s early pre-speech lead-in
+    fake_seg = SimpleNamespace(
+        start=0.5,
+        end=8.0,
+        words=[
+            SimpleNamespace(start=4.10, end=4.35, word="Hello"),
+            SimpleNamespace(start=4.40, end=4.85, word="there"),
+        ],
+    )
+    st, en = _seg_word_bounds(fake_seg)
+    assert st == pytest.approx(4.06, abs=0.01)
+    assert en == pytest.approx(4.97, abs=0.01)
+
+    # Silent sub-reload must reuse existing track ID without duplicate sub-add or OSD spam
+    sub = tmp_path / "movie.live.ai.srt"
+    sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+
+    cmds: list[tuple] = []
+    osds: list[str] = []
+    ctrl = MpvController.__new__(MpvController)
+    ctrl.config = AppConfig()
+    ctrl.get_prop = lambda name, default=None: (
+        [{"id": 7, "type": "sub", "external": True, "external-filename": str(sub)}]
+        if name == "track-list"
+        else 23.976
+    )
+    ctrl.set_prop = lambda name, val: None
+    ctrl.show_osd = lambda msg: osds.append(msg)
+    ctrl.player = SimpleNamespace(command=lambda *args: cmds.append(args))
+    ctrl.error_occurred = SimpleNamespace(emit=lambda msg: (_ for _ in ()).throw(AssertionError(msg)))
+
+    ok = ctrl.add_subtitle_file(str(sub), as_secondary=False, silent=True)
+    assert ok is True
+    assert cmds == [("sub-reload", 7)]
+    assert osds == []

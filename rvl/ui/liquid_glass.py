@@ -67,8 +67,10 @@ class LiquidMeshBackdrop(QWidget):
         self._fade_anim.setDuration(800)
         self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
 
+        from rvl.ui.tokens import query_widget_refresh_hz
+
         self._drift_timer = QTimer(self)
-        self._drift_timer.setInterval(50)  # Smooth 20 FPS slow ~18s ambient orbit loop (~2x lower CPU/compositing)
+        self._drift_timer.setInterval(33 if query_widget_refresh_hz(self) >= 110.0 else 50)
         self._drift_timer.timeout.connect(self._tick_drift)
 
     def _get_fade(self) -> float:

@@ -1536,14 +1536,20 @@ def build_mpv_options(
             eff_db_grain = min(eff_db_grain, 4.0)
 
     disp_hz = float(getattr(display_caps, "refresh_hz", 60.0) or 60.0) if display_caps is not None else 60.0
+    src_fps = float(source_fps or 0.0)
+    # Non-integer cadence (e.g. 24p on 60 Hz = 2.5x, 165 Hz = 6.875x, 180 Hz = 7.5x) produces pull-down judder;
+    # exact integer multiples (24p on 120 Hz = 5x, 144 Hz = 6x, 240 Hz = 10x) stay crisp without interpolation.
+    ratio_hz = (disp_hz / src_fps) if src_fps >= 18.0 else 0.0
+    is_non_integer_cadence = ratio_hz > 0.0 and abs(ratio_hz - round(ratio_hz)) > 0.04
     auto_smooth_24p = (
         not is_bp
         and not is_audio_only
         and str(getattr(v, "cinema_motion_mode", "off")) == "smooth_24p"
-        and 22.0 <= float(source_fps or 0.0) <= 25.5
-        and 55.0 <= disp_hz <= 65.0
+        and 22.0 <= src_fps <= 25.5
+        and (is_non_integer_cadence or disp_hz <= 65.0)
     )
     eff_interp = (not is_bp) and (bool(v.interpolation) or auto_smooth_24p)
+    eff_swapchain_depth = 4 if disp_hz >= 110.0 else 3
 
     resolved_shaders = resolve_shader_paths(
         cfg,
@@ -1565,7 +1571,8 @@ def build_mpv_options(
         "hwdec": eff_hwdec,
         "vd-lavc-dr": "yes",
         "d3d11-flip": True,
-        "swapchain-depth": 3,
+        "d3d11-sync-interval": 1,
+        "swapchain-depth": eff_swapchain_depth,
         "gpu-shader-cache": True,
         "cache": "yes",
         "demuxer-max-bytes": "256MiB",

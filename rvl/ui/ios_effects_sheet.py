@@ -872,5 +872,12 @@ class IosEffectsSheet(QDialog):
 
     def closeEvent(self, event) -> None:
         self._end_compare()
-        self._backing_dlg.close()
+        if getattr(self, "_backing_dlg", None) is not None:
+            dlg = self._backing_dlg
+            self._backing_dlg = None
+            try:
+                dlg.close()
+                dlg.deleteLater()
+            except RuntimeError:
+                pass
         super().closeEvent(event)

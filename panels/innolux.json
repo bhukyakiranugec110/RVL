@@ -1,0 +1,89 @@
+{
+  "vendor": "CMN",
+  "panels": {
+    "CMN15F5": {
+      "model": "Innolux N156HGA-EA3",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 220,
+      "contrast_ratio": 500,
+      "srgb_pct": 53,
+      "dci_p3_pct": 39,
+      "bits_per_color": 6,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 60 Hz TN LCD, 45% NTSC",
+      "source": "Panelook / LaptopMedia"
+    },
+    "CMN150D": {
+      "model": "Innolux CMN150D",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 284,
+      "contrast_ratio": 1480,
+      "srgb_pct": 54,
+      "dci_p3_pct": 40,
+      "bits_per_color": 6,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 60 Hz IPS",
+      "source": "LaptopMedia"
+    },
+    "CMN14FF": {
+      "model": "Innolux CMN14FF",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 272,
+      "contrast_ratio": 1260,
+      "srgb_pct": 53,
+      "dci_p3_pct": 39,
+      "bits_per_color": 6,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "14.0-in FHD 60 Hz IPS",
+      "source": "LaptopMedia"
+    },
+    "CMN1621": {
+      "model": "Innolux N160JME-GTK",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 350,
+      "contrast_ratio": 1500,
+      "srgb_pct": 66,
+      "dci_p3_pct": 49,
+      "bits_per_color": 8,
+      "refresh_hz": 144,
+      "hdr_capable": false,
+      "notes": "16.0-in WUXGA 144 Hz AAS IPS (Lenovo LOQ 16)",
+      "source": "Panelook / LaptopMedia"
+    },
+    "CMN1521": {
+      "model": "Innolux N156HRA-EA1",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 287,
+      "contrast_ratio": 1480,
+      "srgb_pct": 63,
+      "dci_p3_pct": 46,
+      "bits_per_color": 6,
+      "refresh_hz": 144,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 144 Hz IPS (Acer Nitro 5 / ASUS TUF F15)",
+      "source": "LaptopMedia"
+    },
+    "CMN1604": {
+      "model": "Innolux N161HCA-EA3",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 300,
+      "contrast_ratio": 1600,
+      "srgb_pct": 99,
+      "dci_p3_pct": 72,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "16.1-in FHD 60 Hz IPS (MagicBook Pro / RedmiBook 16)",
+      "source": "Notebookcheck"
+    }
+  }
+}

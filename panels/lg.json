@@ -1,0 +1,75 @@
+{
+  "vendor": "LGD",
+  "panels": {
+    "LGD062F": {
+      "model": "LG Display LP156WFC-SPE3",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 800,
+      "srgb_pct": 63,
+      "dci_p3_pct": 46,
+      "bits_per_color": 6,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 60 Hz a-Si IPS, 45% NTSC",
+      "source": "Panelook / LaptopMedia"
+    },
+    "LGD05E5": {
+      "model": "LG Display LP156WFC-SPD1/SPD3",
+      "tier": "budget",
+      "panel_class": "ips_budget",
+      "peak_nits": 250,
+      "contrast_ratio": 700,
+      "srgb_pct": 64,
+      "dci_p3_pct": 46,
+      "bits_per_color": 6,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 60 Hz IPS, 45% NTSC",
+      "source": "Panelook / LaptopMedia"
+    },
+    "LGD06A6": {
+      "model": "LG Display 447CX-156WFH",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 336,
+      "contrast_ratio": 850,
+      "srgb_pct": 99,
+      "dci_p3_pct": 72,
+      "bits_per_color": 8,
+      "refresh_hz": 144,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 144 Hz IPS (Dell Vostro 15 7510)",
+      "source": "LaptopMedia"
+    },
+    "LGD061E": {
+      "model": "LG Display LP156WFG-SPF3",
+      "tier": "mid",
+      "panel_class": "ips_standard",
+      "peak_nits": 300,
+      "contrast_ratio": 1000,
+      "srgb_pct": 99,
+      "dci_p3_pct": 72,
+      "bits_per_color": 8,
+      "refresh_hz": 144,
+      "hdr_capable": false,
+      "notes": "15.6-in FHD 144 Hz IPS (ROG Strix G15)",
+      "source": "Panelook / LaptopMedia"
+    },
+    "LP160WQ1-SPA1": {
+      "model": "LG Display LP160WQ1-SPA1",
+      "tier": "high",
+      "panel_class": "ips_p3",
+      "peak_nits": 300,
+      "contrast_ratio": 1200,
+      "srgb_pct": 100,
+      "dci_p3_pct": 100,
+      "bits_per_color": 8,
+      "refresh_hz": 60,
+      "hdr_capable": false,
+      "notes": "16.0-in WQXGA 2560x1600 Oxide IPS (LG Gram 16)",
+      "source": "Panelook"
+    }
+  }
+}

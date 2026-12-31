@@ -55,8 +55,11 @@ from rvl.config.settings import (
     ConfigStore,
     apply_audio_profile_to_config,
     apply_output_profile_to_audio,
+    apply_saved_startup_defaults,
+    clear_section_default,
     format_crop_label,
     save_current_to_output_profile,
+    save_section_default,
 )
 from rvl.engine.audio_metadata import AudioDetails, ParsedLyrics
 from rvl.engine.content_classifier import ContentCategory, ContentClassification, classify_media
@@ -275,9 +278,12 @@ class MainWindow(QMainWindow):
         self.mpv = MpvController(int(self.video_surface.winId()), self.config, self)
         self._connect_mpv_signals()
         self._rebuild_shortcuts()
+        self._apply_saved_playback_defaults()
         self._sync_ui_from_config()
+        self._sync_app_style(apply_qss=False)
         self._ui_ready = True
         self._restore_geometry()
+        QTimer.singleShot(900, self._maybe_prompt_default_player)
 
         # Touch gesture controllers on audio view & central container
         self.touch_ctrl_audio = TouchGestureController(self.audio_view, self)
@@ -427,7 +433,7 @@ class MainWindow(QMainWindow):
             self._effects_dialog.refresh_from_config()
 
     def _set_window_backdrop(self, backdrop: str) -> None:
-        clean = backdrop if backdrop in ("mica", "acrylic", "none") else "mica"
+        clean = backdrop if backdrop in ("mica", "acrylic", "none") else "acrylic"
         self.config.interface.win11_backdrop = clean
         self._apply_runtime_appearance(reapply_qss=True)
         self._sync_ui_from_config()
@@ -438,7 +444,12 @@ class MainWindow(QMainWindow):
             self.config.interface.theme,
             getattr(self.config.interface, "appearance_preset", "auto"),
         )
-        apply_win11_window_style(int(self.winId()), dark, self.config.interface.win11_backdrop)
+        eff_bd = (
+            "none"
+            if bool(getattr(self.config.interface, "reduce_transparency", False))
+            else getattr(self.config.interface, "win11_backdrop", "acrylic")
+        )
+        apply_win11_window_style(int(self.winId()), dark, eff_bd)
 
     def _restore_geometry(self) -> None:
         ic = self.config.interface
@@ -520,6 +531,8 @@ class MainWindow(QMainWindow):
         self.ios_toast = IosToastOverlay(self)
         self.ios_hud = IosHudRipple(self)
         self._active_ios_popup: IosGlassMenuPopup | None = None
+        self._active_ios_popup_tag: str = ""
+        self._last_ios_popup_closed: tuple[str, float] = ("", 0.0)
         self._ios_menu_alt_pinned = False
         self._alt_chord_used = False
         self._ios_hide_timer = QTimer(self)
@@ -904,7 +917,61 @@ class MainWindow(QMainWindow):
         self.act_theatre_mode = m_view.addAction("Theatre Mode (Cinema Immersion)", self.toggle_theatre_mode)
         self.act_theatre_mode.setCheckable(True)
 
-        # Personalise: every style & appearance choice in one place, right beside View
+        # Defaults: save/load every option category as startup default + Windows Default Player prompt
+        m_defaults = mb.addMenu("&Defaults")
+        self._defaults_menu = m_defaults
+        m_defaults.addAction("Save ALL Current Settings as Startup Default", lambda: self._save_default_section("all"))
+        m_defaults.addAction("Load Saved Startup Defaults Now", lambda: self._load_default_section("all"))
+        self.act_auto_load_defaults = m_defaults.addAction(
+            "Auto-Load Saved Defaults on Every Startup", self._toggle_auto_load_defaults
+        )
+        self.act_auto_load_defaults.setCheckable(True)
+        self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
+        m_defaults.addSeparator()
+
+        m_def_vid = m_defaults.addMenu("Video && HDR Defaults")
+        m_def_vid.addAction("Save Current Video / HDR / Upscaling as Default", lambda: self._save_default_section("video"))
+        m_def_vid.addAction("Save Current Color Profile as Default", self._save_color_profile_as_default)
+        m_def_vid.addAction("Save Current Crop / Aspect / Zoom as Default", lambda: self._save_default_section("video_geometry"))
+        m_def_vid.addSeparator()
+        m_def_vid.addAction("Load Saved Video Defaults Now", lambda: self._load_default_section("video"))
+        m_def_vid.addAction("Load Saved Crop / Aspect / Zoom Defaults Now", lambda: self._load_default_section("video_geometry"))
+        m_def_vid.addAction("Clear Saved Video Defaults", lambda: self._clear_default_section("video"))
+
+        m_def_aud = m_defaults.addMenu("Audio && EQ Defaults")
+        m_def_aud.addAction("Save Current Audio / DSP / Output Mode / Volume as Default", lambda: self._save_default_section("audio"))
+        m_def_aud.addAction("Save Current EQ Preset && Bands as Default", lambda: self._save_default_section("audio_eq"))
+        m_def_aud.addSeparator()
+        m_def_aud.addAction("Load Saved Audio Defaults Now", lambda: self._load_default_section("audio"))
+        m_def_aud.addAction("Load Saved EQ Defaults Now", lambda: self._load_default_section("audio_eq"))
+        m_def_aud.addAction("Clear Saved Audio Defaults", lambda: self._clear_default_section("audio"))
+
+        m_def_sub = m_defaults.addMenu("Subtitle Defaults")
+        m_def_sub.addAction("Save Current Subtitle Style / Size / Position as Default", lambda: self._save_default_section("subtitles"))
+        m_def_sub.addAction("Load Saved Subtitle Defaults Now", lambda: self._load_default_section("subtitles"))
+        m_def_sub.addAction("Clear Saved Subtitle Defaults", lambda: self._clear_default_section("subtitles"))
+
+        m_def_ui = m_defaults.addMenu("Appearance && UI Defaults")
+        m_def_ui.addAction("Save Current Style / Backdrop / Window Layout as Default", lambda: self._save_default_section("interface"))
+        m_def_ui.addAction("Load Saved Appearance Defaults Now", lambda: self._load_default_section("interface"))
+        m_def_ui.addAction("Clear Saved Appearance Defaults", lambda: self._clear_default_section("interface"))
+
+        m_def_pb = m_defaults.addMenu("Playback Defaults")
+        m_def_pb.addAction("Save Current Speed, Pitch, Repeat && Shuffle as Default", lambda: self._save_default_section("playback"))
+        m_def_pb.addAction("Load Saved Playback Defaults Now", lambda: self._load_default_section("playback"))
+        m_def_pb.addAction("Clear Saved Playback Defaults", lambda: self._clear_default_section("playback"))
+
+        m_defaults.addSeparator()
+        m_defaults.addAction("Set RVL as Default Media Player (Video && Audio)...", lambda: self.open_default_player_dialog(from_startup=False))
+        self.act_ask_default_player = m_defaults.addAction(
+            "Ask to Set as Default Player on Startup", self._toggle_ask_default_player
+        )
+        self.act_ask_default_player.setCheckable(True)
+        self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
+        m_defaults.addSeparator()
+        m_defaults.addAction("Reset All Defaults to Factory", self._reset_all_defaults_to_factory)
+
+        # Personalise: every style & appearance choice in one place, right beside Defaults
         m_pers = mb.addMenu("Pe&rsonalise")
         self._personalise_menu = m_pers
         m_style = m_pers.addMenu("App Style")
@@ -1206,6 +1273,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "act_pers_reduce_transp"):
             self.act_pers_reduce_transp.setChecked(bool(getattr(self.config.interface, "reduce_transparency", False)))
             self.act_pers_reduce_motion.setChecked(bool(getattr(self.config.interface, "reduce_motion", False)))
+        if hasattr(self, "act_auto_load_defaults"):
+            self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
+        if hasattr(self, "act_ask_default_player"):
+            self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
         for bid, act in getattr(self, "_backdrop_actions", {}).items():
             act.setChecked(self.config.interface.win11_backdrop == bid)
         self._update_repeat_button()
@@ -1215,7 +1286,9 @@ class MainWindow(QMainWindow):
         self.act_sub_vis.setChecked(bool(visible))
 
     def _on_mpv_mouse_pos(self, x: int, y: int, down: bool) -> None:
-        if self._is_fullscreen:
+        if self._should_show_ios_video_ui():
+            self._on_ios_user_activity()
+        elif self._is_fullscreen:
             self._show_fullscreen_overlay()
         elif self._is_pip:
             self._show_pip_controls()
@@ -1531,6 +1604,7 @@ class MainWindow(QMainWindow):
         self._sync_bars_state()
         if not self._library_active:
             self.media_stack.setCurrentWidget(self.idle_logo_view)
+        self._sync_floating_control_bar_visibility()
         self.setWindowTitle(__app_name__)
         self._update_sleep_inhibit(playing=False)
         self.taskbar.update_play_pause_icon(True)
@@ -2292,6 +2366,12 @@ class MainWindow(QMainWindow):
         ontop = self._is_always_on_top()
         self._menubar_host.apply_video_tokens(self._current_video_tokens(), owner=self, allow_topmost=ontop)
         self.control_bar.set_always_on_top(ontop)
+        if self._should_show_ios_video_ui():
+            if self.ios_scrim.isVisible():
+                self.ios_scrim.raise_()
+            for ov in (self.ios_top_bar, self.ios_dock, self.ios_menu_capsule, self.ios_toast, self.ios_hud):
+                if ov.isVisible():
+                    ov.raise_()
         self.stats_overlay.set_always_on_top(self._is_fullscreen or ontop)
         self.status_popup.set_always_on_top(self._is_fullscreen or ontop)
         if hasattr(self, "music_mini_card"):
@@ -2536,8 +2616,14 @@ class MainWindow(QMainWindow):
         if self._is_pip:
             return
         if self._is_fullscreen:
-            self._sync_floating_z_order()
-            self._show_fullscreen_overlay(force_reposition=True)
+            if self._should_show_ios_video_ui():
+                self.fs_controller.hide_immediately()
+                self.control_bar.hide_immediately()
+                self._sync_floating_z_order()
+                self._show_ios_overlays(force_reposition=True)
+            else:
+                self._sync_floating_z_order()
+                self._show_fullscreen_overlay(force_reposition=True)
             if self.mpv.stats_visible:
                 self._reposition_stats_overlay()
                 self.stats_overlay.show()
@@ -2574,6 +2660,8 @@ class MainWindow(QMainWindow):
         self._pre_fs_geom = self.normalGeometry() if self._was_maximized else self.geometry()
 
         self.control_bar.hide_immediately()
+        self.fs_controller.hide_immediately()
+        self._hide_ios_overlays(immediate=True)
         self.setUpdatesEnabled(False)
         try:
             self._set_menubar_visible(False)
@@ -2608,6 +2696,7 @@ class MainWindow(QMainWindow):
         self._fs_hide_timer.stop()
         self._dismiss_status_popup()
         self.fs_controller.hide_immediately()
+        self._hide_ios_overlays(immediate=True)
         self.video_surface.unsetCursor()
         self.unsetCursor()
 
@@ -2628,9 +2717,14 @@ class MainWindow(QMainWindow):
         if self._is_closing:
             return
         if self._is_fullscreen and not self._fs_transitioning:
-            screen = self.screen() or QApplication.primaryScreen()
-            if screen:
-                self.fs_controller.position_over_screen(screen.geometry())
+            if self._should_show_ios_video_ui():
+                self.fs_controller.hide_immediately()
+                if self.ios_dock.isVisible():
+                    self._show_ios_overlays(force_reposition=True)
+            else:
+                screen = self.screen() or QApplication.primaryScreen()
+                if screen:
+                    self.fs_controller.position_over_screen(screen.geometry())
         elif self._is_pip and self.pip_controls.isVisible():
             self.pip_controls.sync_to_pip_window(self.geometry(), self._paused, self.config.audio.muted)
         elif not self._is_fullscreen and not self._is_pip and not self._fs_transitioning:
@@ -2638,6 +2732,11 @@ class MainWindow(QMainWindow):
 
     def _show_fullscreen_overlay(self, force_reposition: bool = False) -> None:
         if not self._is_fullscreen or self._fs_transitioning:
+            return
+        if self._should_show_ios_video_ui():
+            self._fs_hide_timer.stop()
+            self.fs_controller.hide_immediately()
+            self._show_ios_overlays(force_reposition=force_reposition)
             return
         if not self._idle and self.media_stack.currentWidget() is self.audio_view:
             self.fs_controller.hide_immediately()
@@ -2669,6 +2768,8 @@ class MainWindow(QMainWindow):
             self._fs_hide_timer.start(max(500, self.config.interface.auto_hide_cursor_ms))
 
     def _on_fullscreen_mouse_leave(self) -> None:
+        if self._should_show_ios_video_ui():
+            return
         if not self._is_fullscreen or self._fs_transitioning:
             return
         if self.fs_controller.isVisible() and not self.fs_controller.is_pointer_busy():
@@ -2676,6 +2777,10 @@ class MainWindow(QMainWindow):
 
     def _hide_fullscreen_overlay(self) -> None:
         if self._is_closing or not self._is_fullscreen:
+            return
+        if self._should_show_ios_video_ui():
+            self._fs_hide_timer.stop()
+            self.fs_controller.hide_immediately()
             return
         if not self.fs_controller.is_pointer_busy():
             self.fs_controller.fade_out(250)
@@ -2811,6 +2916,9 @@ class MainWindow(QMainWindow):
             self._sync_bars_state()
             self._sync_floating_z_order()
             self._sync_floating_control_bar_visibility()
+        # Re-apply Windows 11 Acrylic/Mica after the HWND is mapped & visible (DWM ignores/resets pre-show calls on 22H2/24H2)
+        self._apply_win11_chrome()
+        QTimer.singleShot(0, self._apply_win11_chrome)
         if self.mpv.stats_visible and not self.isMinimized() and not self._is_pip:
             self._reposition_stats_overlay()
             self.stats_overlay.show()
@@ -2839,6 +2947,7 @@ class MainWindow(QMainWindow):
                 self._hide_ios_overlays(immediate=True)
                 self.stats_overlay.hide()
             elif self.isVisible() and not self._is_pip and not self._fs_transitioning:
+                self._apply_win11_chrome()
                 if not self._is_fullscreen and not self._minimal_mode:
                     self._sync_floating_z_order()
                     self._sync_floating_control_bar_visibility()
@@ -3045,9 +3154,24 @@ class MainWindow(QMainWindow):
                 is_light=pal.is_light,
             )
 
+    def _close_active_ios_popup(self) -> None:
+        old = self._active_ios_popup
+        self._active_ios_popup = None
+        self._active_ios_popup_tag = ""
+        if old is not None:
+            try:
+                old._dismissed_by_switch = True
+                old._close_chain()
+            except RuntimeError:
+                pass
+        if hasattr(self, "ios_menu_capsule"):
+            self.ios_menu_capsule.set_active_name("")
+
     def _set_app_style(self, style_id: str) -> None:
         clean = "ios" if str(style_id or "").strip().lower() == "ios" else "windows"
         self.config.interface.app_style = clean
+        self._dismiss_status_popup()
+        self._close_active_ios_popup()
         if hasattr(self, "_app_style_actions"):
             for sid, act in self._app_style_actions.items():
                 act.setChecked(sid == clean)
@@ -3055,12 +3179,24 @@ class MainWindow(QMainWindow):
             self.video_surface.unsetCursor()
         self._apply_runtime_appearance(reapply_qss=True)
         # Re-present Effects dialog live in the newly selected style without interrupting playback
-        if self._effects_dialog is not None and self._effects_dialog.isVisible():
-            self._effects_dialog.close()
+        if self._effects_dialog is not None:
+            was_vis = self._effects_dialog.isVisible()
+            old_dlg = self._effects_dialog
             self._effects_dialog = None
-            self.open_effects_dialog(0)
-        if clean == "windows" and self._is_fullscreen:
-            self._show_fullscreen_overlay()
+            try:
+                old_dlg.close()
+                old_dlg.deleteLater()
+            except RuntimeError:
+                pass
+            if was_vis:
+                self.open_effects_dialog(0)
+        if clean == "windows":
+            self._check_hdr_banner()
+            if self._is_fullscreen:
+                self._show_fullscreen_overlay()
+        elif clean == "ios":
+            self._refresh_telemetry_ui()
+            self._sync_floating_z_order()
         self._sync_ui_from_config()
         self.store.save(self.config)
 
@@ -3094,6 +3230,11 @@ class MainWindow(QMainWindow):
             self.ios_top_bar.fade_in_slide(r_top, slide_dy=-8, duration_ms=200)
             self.ios_dock.fade_in_slide(r_dock, slide_dy=8, duration_ms=200)
             self.ios_menu_capsule.fade_in_slide(r_menu, slide_dy=-6, duration_ms=200)
+            # Explicitly stack interactive glass capsules ABOVE the scrim so clicks are never blocked
+            self.ios_scrim.raise_()
+            self.ios_top_bar.raise_()
+            self.ios_dock.raise_()
+            self.ios_menu_capsule.raise_()
             item = self.playlist.current_item()
             spd = float(self.mpv.get_prop("speed", 1.0) or 1.0) if hasattr(self, "mpv") else 1.0
             self.ios_dock.sync_state(
@@ -3113,10 +3254,7 @@ class MainWindow(QMainWindow):
     def _hide_ios_overlays(self, *, immediate: bool = False) -> None:
         if immediate:
             self._ios_hide_timer.stop()
-            if self._active_ios_popup is not None:
-                self._active_ios_popup._close_chain()
-                self._active_ios_popup = None
-                self.ios_menu_capsule.set_active_name("")
+            self._close_active_ios_popup()
             for ov in (self.ios_scrim, self.ios_top_bar, self.ios_dock, self.ios_menu_capsule, self.ios_toast, self.ios_hud):
                 ov.hide_immediately()
             if not self._is_ios_video_style():
@@ -3149,12 +3287,26 @@ class MainWindow(QMainWindow):
             area = (self.screen() or QApplication.primaryScreen()).geometry() if self._is_fullscreen else self._media_stack_global_rect()
             r = self.ios_menu_capsule.position_over_area(area)
             self.ios_menu_capsule.fade_in_slide(r, slide_dy=-6, duration_ms=170)
+            self.ios_menu_capsule.raise_()
 
     def _on_ios_popup_closed(self, pop: IosGlassMenuPopup) -> None:
         if self._active_ios_popup is pop:
+            if not getattr(pop, "_dismissed_by_action", False) and not getattr(pop, "_dismissed_by_switch", False):
+                self._last_ios_popup_closed = (self._active_ios_popup_tag, time.monotonic())
             self._active_ios_popup = None
+            self._active_ios_popup_tag = ""
             self.ios_menu_capsule.set_active_name("")
         pop.deleteLater()
+
+    def _should_skip_reopen_ios_popup(self, tag: str) -> bool:
+        if self._active_ios_popup is not None and self._active_ios_popup_tag == tag:
+            self._close_active_ios_popup()
+            return True
+        prev_tag, prev_ts = self._last_ios_popup_closed
+        if prev_tag == tag and (time.monotonic() - prev_ts) < 0.25:
+            self._last_ios_popup_closed = ("", 0.0)
+            return True
+        return False
 
     def _seek_relative_with_hud(self, delta_sec: float) -> None:
         self.mpv.seek_relative(delta_sec)
@@ -3164,8 +3316,10 @@ class MainWindow(QMainWindow):
             self.ios_hud.show_hud(txt, ico, self._media_stack_global_rect(), align="right" if delta_sec > 0 else "left")
 
     def _show_ios_output_device_popup(self) -> None:
-        if self._active_ios_popup is not None:
-            self._active_ios_popup.close()
+        tag = "output"
+        if self._should_skip_reopen_ios_popup(tag):
+            return
+        self._close_active_ios_popup()
         pop = IosGlassMenuPopup(self, title="Audio Output Device")
         pop.apply_video_tokens(self._ios_video_tokens)
         pop.about_to_close.connect(lambda p=pop: self._on_ios_popup_closed(p))
@@ -3175,12 +3329,16 @@ class MainWindow(QMainWindow):
             desc = dev["description"] or name
             pop.add_item("headphones" if "headphone" in desc.lower() else "speaker", desc, callback=lambda n=name: self._select_audio_device(n), checked=(cur == name))
         self._active_ios_popup = pop
+        self._active_ios_popup_tag = tag
         gp = self.ios_top_bar.btn_output.mapToGlobal(QPoint(-140, self.ios_top_bar.btn_output.height() + 8))
         pop.show_animated(gp)
+        pop.raise_()
 
     def _show_ios_speed_popup(self) -> None:
-        if self._active_ios_popup is not None:
-            self._active_ios_popup.close()
+        tag = "speed"
+        if self._should_skip_reopen_ios_popup(tag):
+            return
+        self._close_active_ios_popup()
         pop = IosGlassMenuPopup(self, title="Playback Speed")
         pop.apply_video_tokens(self._ios_video_tokens)
         pop.about_to_close.connect(lambda p=pop: self._on_ios_popup_closed(p))
@@ -3193,9 +3351,11 @@ class MainWindow(QMainWindow):
             lambda kp: self.mpv.set_prop("audio-pitch-correction", bool(kp)),
         )
         self._active_ios_popup = pop
+        self._active_ios_popup_tag = tag
         pop.adjustSize()
         gp = self.ios_dock.btn_speed.mapToGlobal(QPoint(-100, -pop.sizeHint().height() - 10))
         pop.show_animated(gp)
+        pop.raise_()
 
     def _toggle_ios_status_popup(self) -> None:
         if self.status_popup.isVisible() and self._active_badge_source is self.ios_dock:
@@ -3213,8 +3373,10 @@ class MainWindow(QMainWindow):
         self._status_popup_timer.start()
 
     def _open_ios_menu_by_name(self, name: str, *, anchor: QWidget | None = None, snapshot_only: bool = False) -> None:
-        if self._active_ios_popup is not None:
-            self._active_ios_popup.close()
+        tag = f"menu:{name.lower()}"
+        if not snapshot_only and self._should_skip_reopen_ios_popup(tag):
+            return
+        self._close_active_ios_popup()
         pop = IosGlassMenuPopup(self)
         pop.apply_video_tokens(self._ios_video_tokens)
         pop.about_to_close.connect(lambda p=pop: self._on_ios_popup_closed(p))
@@ -3226,8 +3388,8 @@ class MainWindow(QMainWindow):
             pop.add_item("next", "Next", "N", self.play_next)
             pop.add_separator()
             pop.add_header("FRAME")
-            pop.add_item("next", "Frame Step Forward", "W", lambda: self.mpv.frame_step(1))
-            pop.add_item("prev", "Frame Step Backward", "E", lambda: self.mpv.frame_step(-1))
+            pop.add_item("next", "Frame Step Forward", "W", self.mpv.frame_step)
+            pop.add_item("prev", "Frame Step Backward", "E", self.mpv.frame_back_step)
             pop.add_item("gauge", "Speed", "", submenu_builder=lambda: self._build_ios_speed_submenu())
             pop.add_separator()
             pop.add_header("LOOP & TRIM")
@@ -3241,12 +3403,14 @@ class MainWindow(QMainWindow):
                     self._populate_ios_popup_from_qmenu(pop, act.menu())
                     break
         self._active_ios_popup = pop
+        self._active_ios_popup_tag = tag
         if anchor is not None:
             gp = anchor.mapToGlobal(QPoint(0, anchor.height() + 8))
         else:
             gp = self.ios_menu_capsule.mapToGlobal(QPoint(12, self.ios_menu_capsule.height() + 8))
         if not snapshot_only:
             pop.show_animated(gp)
+            pop.raise_()
         else:
             pop.setWindowFlags(
                 Qt.WindowType.Tool
@@ -3277,10 +3441,11 @@ class MainWindow(QMainWindow):
                         lbl,
                         "",
                         checked=False,
+                        enabled=sub.isEnabled(),
                         submenu_builder=lambda m=child_menu, t=lbl: self._build_ios_submenu_from_qmenu(m, t),
                     )
                 else:
-                    pop.add_item(ico, lbl, sub.shortcut().toString(), sub.trigger, checked=sub.isChecked())
+                    pop.add_item(ico, lbl, sub.shortcut().toString(), sub.trigger, checked=sub.isChecked(), enabled=sub.isEnabled())
 
     def _build_ios_submenu_from_qmenu(self, qmenu: QMenu, title: str = "") -> IosGlassMenuPopup:
         sub = IosGlassMenuPopup(self, title=title)
@@ -3323,6 +3488,146 @@ class MainWindow(QMainWindow):
                 )
         self._apply_win11_chrome()
         self._sync_app_style(apply_qss=False)
+
+    # --- Defaults Menu & Startup Default Player ---
+
+    def _current_playback_snapshot(self) -> dict[str, Any]:
+        spd = float(self.mpv.get_prop("speed", 1.0) or 1.0) if hasattr(self, "mpv") else 1.0
+        kp = bool(self.mpv.get_prop("audio-pitch-correction", True)) if hasattr(self, "mpv") else True
+        return {
+            "speed": round(spd, 2),
+            "keep_pitch": kp,
+            "repeat_mode": str(self.playlist.repeat_mode),
+            "shuffle": bool(self.playlist.shuffle),
+        }
+
+    def _apply_saved_playback_defaults(self) -> None:
+        if not bool(getattr(self.config.interface, "apply_startup_defaults", True)):
+            return
+        store = getattr(self.config.interface, "startup_defaults", None)
+        pb = store.get("playback") if isinstance(store, dict) else None
+        if not isinstance(pb, dict):
+            return
+        if "speed" in pb and hasattr(self, "mpv"):
+            try:
+                self.mpv.set_speed(float(pb["speed"]))
+            except Exception:
+                pass
+        if "keep_pitch" in pb and hasattr(self, "mpv"):
+            try:
+                self.mpv.set_prop("audio-pitch-correction", bool(pb["keep_pitch"]))
+            except Exception:
+                pass
+        if pb.get("repeat_mode") in ("off", "one", "all"):
+            self.playlist.repeat_mode = str(pb["repeat_mode"])
+        if "shuffle" in pb:
+            self.playlist.shuffle = bool(pb["shuffle"])
+
+    def _save_default_section(self, section: str) -> None:
+        extra = self._current_playback_snapshot() if section in ("playback", "all") else None
+        save_section_default(self.config, section, extra=extra)
+        if section == "video":
+            self.config.video.default_color_profile = str(self.config.video.color_profile_name or "")
+        elif section == "audio":
+            self.config.audio.default_audio_profile = str(self.config.audio.eq_preset_name or "")
+        self.config.interface.apply_startup_defaults = True
+        self.store.save(self.config)
+        self._sync_ui_from_config()
+        nice = section.replace("_", " ").title()
+        self.mpv.show_osd(f"Saved {nice} as startup default")
+
+    def _save_color_profile_as_default(self) -> None:
+        name = str(self.config.video.color_profile_name or "Original / Reference")
+        self.config.video.default_color_profile = name
+        save_section_default(self.config, "video")
+        self.store.save(self.config)
+        self.mpv.show_osd(f"Default color profile: {name}")
+
+    def _load_default_section(self, section: str) -> None:
+        sections = None if section == "all" else [section]
+        applied = apply_saved_startup_defaults(self.config, sections=sections)
+        if not applied:
+            self.mpv.show_osd("No saved default for this section yet")
+            return
+        if "playback" in applied:
+            self._apply_saved_playback_defaults()
+        if "video" in applied or "video_geometry" in applied or "audio" in applied or "audio_eq" in applied or "subtitles" in applied:
+            self.mpv.apply_config(self.config)
+        if "interface" in applied:
+            self._apply_runtime_appearance(reapply_qss=True)
+            self.playlist_panel.setVisible(bool(self.config.interface.playlist_visible))
+        if self._effects_dialog is not None and self._effects_dialog.isVisible():
+            self._effects_dialog.refresh_from_config()
+        self._sync_ui_from_config()
+        self.store.save(self.config)
+        nice = section.replace("_", " ").title()
+        self.mpv.show_osd(f"Loaded saved {nice} defaults")
+
+    def _clear_default_section(self, section: str) -> None:
+        clear_section_default(self.config, section)
+        if section == "video":
+            self.config.video.default_color_profile = ""
+        elif section == "audio":
+            self.config.audio.default_audio_profile = ""
+        self.store.save(self.config)
+        self.mpv.show_osd(f"Cleared saved {section.replace('_', ' ')} defaults")
+
+    def _toggle_auto_load_defaults(self, checked: bool) -> None:
+        self.config.interface.apply_startup_defaults = bool(checked)
+        self.store.save(self.config)
+        self.mpv.show_osd("Auto-load defaults on startup: ON" if checked else "Auto-load defaults on startup: OFF")
+
+    def _toggle_ask_default_player(self, checked: bool) -> None:
+        self.config.interface.ask_default_player = bool(checked)
+        self.store.save(self.config)
+        self.mpv.show_osd("Default player prompt: ON" if checked else "Default player prompt: OFF")
+
+    def _reset_all_defaults_to_factory(self) -> None:
+        fresh = AppConfig()
+        keep_recent = list(self.config.interface.recent_files)
+        keep_dir = self.config.interface.last_open_dir
+        self.config.video = fresh.video
+        self.config.audio = fresh.audio
+        self.config.subtitles = fresh.subtitles
+        self.config.interface = fresh.interface
+        self.config.interface.recent_files = keep_recent
+        self.config.interface.last_open_dir = keep_dir
+        self.mpv.apply_config(self.config)
+        self._apply_runtime_appearance(reapply_qss=True)
+        self.playlist_panel.setVisible(bool(self.config.interface.playlist_visible))
+        if self._effects_dialog is not None and self._effects_dialog.isVisible():
+            self._effects_dialog.refresh_from_config()
+        self._sync_ui_from_config()
+        self.store.save(self.config)
+        self.mpv.show_osd("All defaults reset to factory")
+
+    def _maybe_prompt_default_player(self) -> None:
+        import os
+
+        if self._is_closing or not self.isVisible():
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        if not bool(getattr(self.config.interface, "ask_default_player", True)):
+            return
+        from rvl.engine.default_player import get_default_player_status
+
+        st = get_default_player_status()
+        if st["video_default"] and st["audio_default"]:
+            return
+        self.open_default_player_dialog(from_startup=True)
+
+    def open_default_player_dialog(self, *, from_startup: bool = False) -> None:
+        from rvl.ui.dialogs.default_player_dialog import DefaultPlayerDialog
+
+        dlg = DefaultPlayerDialog(self, show_dont_ask=from_startup)
+        res = dlg.exec()
+        if dlg.dont_ask_again():
+            self.config.interface.ask_default_player = False
+            self._sync_ui_from_config()
+            self.store.save(self.config)
+        elif res == DefaultPlayerDialog.DialogCode.Accepted and dlg.did_register:
+            self.mpv.show_osd("RVL registered in Windows Default Apps")
 
     # --- Audio / Video / Subtitle Quick Actions ---
 
@@ -4297,7 +4602,10 @@ class MainWindow(QMainWindow):
         if self._ai_dialog is None:
             self._ai_dialog = AISubtitleDialog(self.config, self.store, self.mpv, cur_path, self)
             self._ai_dialog.subtitle_generated.connect(
-                lambda p, sec: self.mpv.add_subtitle_file(p, as_secondary=sec)
+                lambda p, sec: self.mpv.add_subtitle_file(p, as_secondary=sec, silent=False)
+            )
+            self._ai_dialog.live_subtitle_updated.connect(
+                lambda p, sec: self.mpv.add_subtitle_file(p, as_secondary=sec, silent=True)
             )
             self._ai_dialog.sub_delay_requested.connect(self._set_sub_delay)
             self._ai_dialog.open_preferences_requested.connect(
@@ -4325,12 +4633,7 @@ class MainWindow(QMainWindow):
             self._rebuild_shortcuts()
             self._apply_runtime_appearance(reapply_qss=True)
             if new_style != prev_style:
-                if self._effects_dialog is not None and self._effects_dialog.isVisible():
-                    self._effects_dialog.close()
-                    self._effects_dialog = None
-                    self.open_effects_dialog(0)
-                if new_style == "windows" and self._is_fullscreen:
-                    self._show_fullscreen_overlay()
+                self._set_app_style(new_style)
             self.touch_ctrl_audio.set_enabled(self.config.interface.touch_mode)
             self.video_surface.set_touch_mode(self.config.interface.touch_mode)
             self.store.save(self.config)

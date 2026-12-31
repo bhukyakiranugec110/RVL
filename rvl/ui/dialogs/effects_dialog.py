@@ -96,6 +96,7 @@ class EffectsDialog(QDialog):
             getattr(config.interface, "app_style", "windows"),
             reduce_transparency=bool(getattr(config.interface, "reduce_transparency", False)),
             reduce_motion=bool(getattr(config.interface, "reduce_motion", False)),
+            backdrop=getattr(config.interface, "win11_backdrop", "acrylic"),
         )
         self.setWindowTitle("Effects & Filters")
         self.resize(1020, 620)
@@ -415,7 +416,7 @@ class EffectsDialog(QDialog):
         self.spn_display_contrast.setToolTip("0 = Auto, -1 = Infinite (OLED), or static ratio (e.g. 800 IPS, 3000 VA).")
         self.cmb_cinema_motion = QComboBox()
         self.cmb_cinema_motion.addItem("Off (Native Cadence)", "off")
-        self.cmb_cinema_motion.addItem("Smooth 24p on 60 Hz (oversample)", "smooth_24p")
+        self.cmb_cinema_motion.addItem("Smooth 24p on Non-Int Hz (60/165/180 Hz)", "smooth_24p")
         tlut_cell = QWidget()
         tlut_row = QHBoxLayout(tlut_cell)
         tlut_row.setContentsMargins(0, 0, 0, 0)
@@ -432,6 +433,24 @@ class EffectsDialog(QDialog):
         self.chk_grain_safe_deband = QCheckBox("Film-Grain Safe Deband (preserves 35mm grain)")
 
         dg.addWidget(self.lbl_display_summary, 0, 0, 1, 3)
+        scan_row = QHBoxLayout()
+        scan_row.setContentsMargins(0, 0, 0, 0)
+        scan_row.setSpacing(6)
+        self.btn_scan_panel = QPushButton("Scan && Download Panel Profile")
+        self.btn_scan_panel.setToolTip(
+            "Reads your monitor's EDID ID, downloads only the single matching profile (~1 KB) from RVL GitHub, and applies tuning + tone-map live."
+        )
+        self.btn_clear_panel_cache = QPushButton("Clear Cache")
+        self.btn_clear_panel_cache.setToolTip("Delete cached downloaded panel profiles")
+        self.lbl_panel_scan_status = QLabel("On-demand cloud profiles: offline until clicked.")
+        self.lbl_panel_scan_status.setStyleSheet("font-size: 11px; color: #94A3B8; background: transparent;")
+        self.lbl_panel_scan_status.setWordWrap(True)
+        self.btn_scan_panel.clicked.connect(self._scan_and_download_panel_profile)
+        self.btn_clear_panel_cache.clicked.connect(self._clear_panel_profile_cache)
+        scan_row.addWidget(self.btn_scan_panel)
+        scan_row.addWidget(self.btn_clear_panel_cache)
+        scan_row.addWidget(self.lbl_panel_scan_status, 1)
+        dg.addLayout(scan_row, 4, 0, 1, 3)
         dg.addWidget(_labeled_cell("Display Tuning", self.cmb_display_tuning), 1, 0)
         dg.addWidget(_labeled_cell("Panel Type", self.cmb_display_panel), 1, 1)
         dg.addWidget(_labeled_cell("Viewing Room", self.cmb_viewing_room), 1, 2)
@@ -1873,6 +1892,60 @@ class EffectsDialog(QDialog):
         self.config.video.target_lut_path = path
         self.edit_target_lut.setText(path)
         self.config_applied.emit()
+
+    def _panel_data_dir(self) -> Path:
+        import os
+
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            return Path(appdata) / "RVL"
+        return Path.home() / ".rvl"
+
+    def _scan_and_download_panel_profile(self) -> None:
+        from PySide6.QtCore import QThreadPool
+        from rvl.engine.dll_loader import get_resource_path
+        from rvl.engine.panel_catalog import PanelScanWorker
+
+        parent_win = self.parentWidget()
+        hwnd = int(parent_win.winId()) if parent_win is not None else int(self.winId())
+        local_panels = get_resource_path("panels")
+        self.btn_scan_panel.setEnabled(False)
+        self.lbl_panel_scan_status.setText("Scanning EDID & fetching single matching profile from RVL GitHub...")
+        worker = PanelScanWorker(
+            hwnd=hwnd,
+            data_dir=self._panel_data_dir(),
+            room_lighting=str(self.config.video.viewing_room or "normal"),
+            local_panels_dir=local_panels if local_panels.is_dir() else None,
+        )
+        self._panel_scan_worker = worker
+        worker.signals.finished.connect(self._on_panel_scan_done)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_panel_scan_done(self, ok: bool, payload: object) -> None:
+        from rvl.engine.panel_catalog import apply_panel_profile_to_config
+
+        self._panel_scan_worker = None
+        self.btn_scan_panel.setEnabled(True)
+        if not ok:
+            self.lbl_panel_scan_status.setText(f"Panel scan failed: {payload}")
+            return
+        res = payload
+        apply_panel_profile_to_config(self.config, res)
+        if hasattr(self.mpv_ctrl, "refresh_display_telemetry"):
+            self.mpv_ctrl.refresh_display_telemetry()
+        self._load_from_config()
+        self.lbl_panel_scan_status.setText(
+            f"{res.message} Applied: {res.panel_class} · {res.peak_nits} nits · {res.tone_mapping} · {res.target_trc} · {res.refresh_hz:.0f} Hz."
+        )
+        self.config_applied.emit()
+
+    def _clear_panel_profile_cache(self) -> None:
+        from rvl.engine.panel_catalog import clear_panel_cache
+
+        removed = clear_panel_cache(self._panel_data_dir())
+        if hasattr(self.mpv_ctrl, "refresh_display_telemetry"):
+            self.mpv_ctrl.refresh_display_telemetry()
+        self.lbl_panel_scan_status.setText(f"Cleared {removed} cached panel profile(s).")
 
     def _browse_custom_sofa(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, "Select Custom HRTF / BRIR SOFA File", "", "SOFA Audio (*.sofa);;All Files (*.*)")
