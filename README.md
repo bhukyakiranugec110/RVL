@@ -1,6 +1,21 @@
 # RVL
 
-A high-fidelity, strictly offline Windows 10/11 desktop media player built with **Python 3.12**, **PySide6 (Qt 6)**, **libmpv (`vo=gpu-next` + `libplacebo`)**, and bundled **GPL FFmpeg / FFprobe**.
+A high-fidelity, strictly offline Windows 10/11 desktop media player built with **Python 3.12**, **PySide6 (Qt 6)**, **libmpv (`vo=gpu-next` + `libplacebo`)**, and bundled **GPL FFmpeg**.
+
+## Download
+
+- **[Download RVL v0.6.0 (`update.exe`, 242 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/update.exe)** — direct download (always points to the latest release)
+- **[All Releases & Checksums (`SHA256SUMS.txt`)](https://github.com/bhukyakiranugec110/RVL/releases)**
+- **Platform:** Windows 10 / 11 (64-bit)
+- **SHA-256 (`v0.6.0 update.exe`):** `B693415869E9F0F79C6D9EBBE126DB31617F585F946DADA6452923335F33DE79`
+
+> **Note:** `update.exe` is an unsigned self-contained updater — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
+
+## Feedback & Bug Reports
+
+Have feedback, a bug report, or a feature request?
+- **Email:** [rvlmediaplayer@gmail.com](mailto:rvlmediaplayer@gmail.com)
+- **GitHub Issues:** [github.com/bhukyakiranugec110/RVL/issues](https://github.com/bhukyakiranugec110/RVL/issues)
 
 ## Key Features
 
@@ -64,7 +79,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\msix\build_msix.ps
 ```
 Outputs in `dist\`:
 - `dist\RVL\RVL.exe` (PyInstaller onedir bundle including `bin\`, `shaders\`, `assets\`, `THIRD_PARTY_NOTICES.md`)
-- `dist\update.exe` (Standalone self-contained updater executable, also copied to `C:\Users\raghu\Downloads\update.exe`)
+- `dist\update.exe` (Standalone self-contained updater executable, also copied to your `Downloads` folder)
 - `dist\RVL-Setup.exe` (Native Windows Setup wizard / uninstaller)
 - `dist\SHA256SUMS.txt` (Published SHA-256 checksums for built artifacts)
 - `installer\RVL.iss` (Inno Setup 6 script with file-association checkboxes and Explorer `'Play with RVL'` / `'Add to RVL playlist'` context menu verbs; compiled if `ISCC.exe` is installed)

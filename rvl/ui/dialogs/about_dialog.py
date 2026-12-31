@@ -41,9 +41,12 @@ class AboutDialog(QDialog):
         t = QLabel(f"<h2>{__app_name__} v{__version__}</h2>")
         sub = QLabel(
             f"Offline high-fidelity Windows media player (GPLv3)<br>"
-            f"Engine: {mpv_version or 'libmpv'} | {ffmpeg_version or 'FFmpeg'} | libplacebo gpu-next"
+            f"Engine: {mpv_version or 'libmpv'} | {ffmpeg_version or 'FFmpeg'} | libplacebo gpu-next<br>"
+            f'Download: <a href="https://github.com/bhukyakiranugec110/RVL/releases/latest">GitHub Releases</a>'
+            f' &nbsp;|&nbsp; Feedback: <a href="mailto:rvlmediaplayer@gmail.com">rvlmediaplayer@gmail.com</a>'
         )
         sub.setTextFormat(Qt.TextFormat.RichText)
+        sub.setOpenExternalLinks(True)
         title_col.addWidget(t)
         title_col.addWidget(sub)
         header.addLayout(title_col, 1)

@@ -4352,7 +4352,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _open_releases_page(self) -> None:
-        QDesktopServices.openUrl(QUrl("https://github.com/rvl-player/rvl/releases"))
+        QDesktopServices.openUrl(QUrl("https://github.com/bhukyakiranugec110/RVL/releases"))
 
     def _show_hdr_guide(self) -> None:
         hdr = query_windows_hdr_info(int(self.winId()))
