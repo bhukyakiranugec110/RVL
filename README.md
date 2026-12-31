@@ -4,11 +4,11 @@ A high-fidelity, strictly offline **Windows 10/11** desktop media player built w
 
 ## Download
 
-- **[Download RVL v0.6.7 (`RVL-Setup.exe`, 282.7 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe)** — standalone installer (full offline AI runtime bundled; optional AI pack selector during setup with skip option)
+- **[Download RVL v0.6.11 (`RVL-Setup.exe`, 282.7 MB)](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe)** — standalone installer (full offline AI runtime bundled; optional AI pack selector during setup with skip option)
 - **[All Releases & Checksums (`SHA256SUMS.txt`)](https://github.com/bhukyakiranugec110/RVL/releases)**
 - **[Offline AI Packs Download & Integration Guide (`docs/AI_PACKS.md`)](docs/AI_PACKS.md)**
 - **Platform:** Windows 10 / 11 (64-bit)
-- **SHA-256 (`v0.6.7 RVL-Setup.exe`):** `4dc988a8b8584383e850e139656654d8eee08f94b68bab3802a39b690ae103d7`
+- **SHA-256 (`v0.6.11 RVL-Setup.exe`):** `e1f6c1f1f8cb587e61b8682a9132231636b32f874a10aaa47260dc4c94946656`
 
 > **Note:** `RVL-Setup.exe` is an unsigned self-contained installer — Windows SmartScreen may show a warning on first run (**More info → Run anyway**). You can verify integrity against `SHA256SUMS.txt` on the Releases page.
 
@@ -22,7 +22,7 @@ Have feedback, a bug report, or a feature request?
 
 ## RVL vs VLC Comparison
 
-| Feature / Aspect | RVL (`v0.6.7`) | VLC (`3.x`) |
+| Feature / Aspect | RVL (`v0.6.11`) | VLC (`3.x`) |
 | --- | --- | --- |
 | **Rendering & HDR Engine** | 🟢 `libmpv` + `libplacebo` (`gpu-next`, D3D11/Vulkan), native HDR10/HLG/DV passthrough & calibrated tone-mapping | Basic HDR support; noticeably dimmer/flatter HDR tone-mapping |
 | **Auto Display Profiling** | 🟢 Reads EDID + DisplayConfig ACI2 + DXGI + offline `panels_db.json` (10 verified panels, auto gamut/nits/contrast/WCG detection) | None (manual only) |
