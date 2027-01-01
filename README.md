@@ -4,26 +4,81 @@
 
 # RVL
 
-**A private, high-fidelity media player for Windows 10 and 11.**
+**A private, high-quality video player for Windows 10 and 11.**
 
-HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtitles in one app.
+A picture tuned to your screen, AI upscaling, and subtitles made, translated and synced on your own PC.
+It is a full music player too.
 
 [![Latest release](https://img.shields.io/github/v/release/bhukyakiranugec110/RVL?label=release&color=7c5cff)](https://github.com/bhukyakiranugec110/RVL/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011%20(64--bit)-0078d4)](#requirements)
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
-[**Download for Windows**](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe) · [Release notes](https://github.com/bhukyakiranugec110/RVL/releases/latest) · [AI subtitle guide](docs/AI_PACKS.md) · [Report a problem](https://github.com/bhukyakiranugec110/RVL/issues)
+[**Download for Windows**](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe) · [Compare](#how-rvl-compares) · [Release notes](https://github.com/bhukyakiranugec110/RVL/releases/latest) · [AI subtitle guide](docs/AI_PACKS.md) · [Report a problem](https://github.com/bhukyakiranugec110/RVL/issues)
 
-<img src="docs/images/music-player.png" alt="RVL music player with album art, synced lyrics and the live equalizer curve" width="860">
+<img src="docs/images/video-player.jpg" alt="RVL playing a video with a subtitle and the floating control bar" width="860">
 
 </div>
 
-## Why RVL
+## What makes RVL special
 
-- **Picture tuned to your screen.** RVL reads your monitor's details from Windows and tunes HDR and tone mapping to match. Screens it doesn't recognise use estimated values, which you can adjust.
-- **Sound you can shape.** 20-band equalizer, virtual surround for 5.1/7.1 soundtracks on headphones, compressor, dialogue boost and a final limiter. Or switch on [Audiophile Mode](#audiophile-mode-optional) to play music untouched.
-- **Subtitles without the cloud.** Create, translate and re-time subtitles on your own PC.
-- **Private by design.** No account, telemetry or ads. RVL goes online only for [features you choose to use](#privacy).
+**Picture**
+
+- **Tuned to your screen.** RVL reads your monitor's details from Windows and adjusts HDR and tone mapping to suit IPS, VA, OLED or Mini-LED. Screens it doesn't recognise use estimates, which you can change.
+- **AI upscaling included.** FSRCNNX, ArtCNN and Anime4K, plus AMD FSR and NVIDIA Image Scaling. They run on your graphics card with nothing extra to download.
+- **Automatic black-bar removal.** Switch it on and RVL finds the bars and crops them, or pick a crop yourself.
+- **Theatre Mode.** One click sets the picture, movie sound, subtitle brightness and full screen together.
+- **Frame comparison.** Put two videos side by side with wipe, difference and heatmap views, and measure them with PSNR and SSIM.
+
+**Subtitles, made on your PC**
+
+- **Speech to subtitles** with Whisper, including live captions while you watch.
+- **Offline translation** between 14 languages, including English, Hindi, Telugu and Tamil.
+- **Auto-sync** listens to the movie and fixes subtitles that run early, late or drift.
+- **Drag them anywhere,** and show two languages at once.
+
+**Sound**
+
+- **Movie sound on headphones.** Virtual surround for 5.1 and 7.1, dialogue boost, and a 20-band equalizer.
+- **[Audiophile Mode](#audiophile-mode-optional)** shows whether your music is bit-perfect, and if not, why.
+
+**Private by design.** No account, telemetry or ads. RVL goes online only for [features you choose to use](#privacy).
+
+## How RVL compares
+
+✅ built in · ➕ needs an add-on or extra setup · ❌ not available · – not found in its official documentation
+
+| | RVL | VLC 3.0 | mpv | MPC-HC | PotPlayer |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| **Picture** | | | | | |
+| HDR output and HDR-to-SDR tone mapping | ✅ | ✅ | ✅ | ✅ | ✅ |
+| SDR-to-HDR | ✅ | ✅ ¹ | ✅ | ✅ ¹ | ✅ |
+| Tuning by panel type (IPS, VA, OLED, Mini-LED) | ✅ | – | – | – | – |
+| FSRCNNX, ArtCNN and Anime4K included | ✅ | – | ➕ | – | – |
+| NVIDIA RTX / Intel driver upscaling | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Automatic black-bar removal | ✅ | – | ➕ | – | – |
+| Match the screen's refresh rate to the video | ✅ | – | ➕ | ✅ | ✅ |
+| Frame comparison with PSNR and SSIM | ✅ | – | – | – | – |
+| **Subtitles** | | | | | |
+| Speech-to-text on your PC | ✅ | – ² | ➕ | – | ✅ |
+| Offline translation | ✅ | – | ➕ | – | ➕ ³ |
+| Auto-sync to the movie's audio | ✅ | – | ➕ | – | – |
+| Two subtitles at once | ✅ | – | ✅ | ✅ | ✅ |
+| **Sound** | | | | | |
+| Virtual surround on headphones | ✅ | ✅ | ➕ | – | ✅ |
+| Shows if playback is bit-perfect, and why not | ✅ | – | – | – | – |
+| **Everything else** | | | | | |
+| Network streams | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Chromecast | ❌ | ✅ | – | – | – |
+| DVD menus | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 360° video | ❌ | ✅ | ➕ | – | ✅ |
+| macOS and Linux | ❌ | ✅ | ✅ | ❌ | ❌ |
+| Free and open source | ✅ | ✅ | ✅ | ✅ | ❌ |
+
+¹ Needs a supported NVIDIA graphics card. ² VideoLAN has demonstrated offline AI subtitles, but has not put them in a stable release. ³ Online translation is built in; offline needs a community plugin.
+
+Checked in January 2027 against each project's own documentation, release notes and source code, with third-party guides for a few PotPlayer entries. Players change, so if something is wrong or out of date, please [open an issue](https://github.com/bhukyakiranugec110/RVL/issues).
+
+**In short:** choose RVL for a picture matched to your screen and for AI subtitles that work without the cloud. Choose VLC or mpv if you need streaming, casting, disc menus, or macOS and Linux.
 
 ## Install
 
@@ -56,8 +111,23 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 - Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels (estimated for screens not in RVL's panel list)
 - Upscaling and sharpening with FSR, NVIDIA Image Scaling, FSRCNNX, ArtCNN and Anime4K
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
+- SDR-to-HDR conversion when Windows HDR is on
 - Automatic black-bar detection, crop presets, zoom, rotation and deinterlacing
+- Optional refresh-rate matching and frame interpolation for smoother motion
 - Playback speed from 0.25× to 4× (up to 16× if enabled) with pitch correction
+
+<div align="center">
+<img src="docs/images/video-settings.png" alt="RVL video settings: HDR, tone mapping, noise reduction and upscaling" width="720">
+</div>
+
+### Subtitles and offline AI
+
+- Drag subtitles to move them and use `Ctrl` + mouse wheel to resize them, including Blu-ray image subtitles
+- Two subtitle tracks at once, with automatic text-encoding detection
+- Speech-to-text on your PC with Whisper models, including live captions during playback
+- Offline translation between 14 languages, including English, Hindi, Telugu and Tamil
+- Auto-sync that compares subtitles with the movie's audio and corrects timing and frame-rate drift
+- Shortcuts to seven online subtitle libraries, with safe `.zip` import
 
 ### Audio
 
@@ -93,17 +163,12 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 - Compact mini player
 
 <div align="center">
-<img src="docs/images/lyrics-focus.png" alt="RVL Lyrics Focus mode showing large synced lyrics beside the album art" width="720">
+<img src="docs/images/music-player.png" alt="RVL music player with album art, synced lyrics and the live equalizer curve" width="720">
 </div>
 
-### Subtitles and offline AI
-
-- Drag subtitles to move them and use `Ctrl` + mouse wheel to resize them, including Blu-ray image subtitles
-- Two subtitle tracks at once, with automatic text-encoding detection
-- Speech-to-text on your PC with Whisper models, including live captions during playback
-- Offline translation between 14 languages, including English, Hindi, Telugu and Tamil
-- Auto-sync that compares subtitles with the movie's audio and corrects timing and frame-rate drift
-- Shortcuts to seven online subtitle libraries, with safe `.zip` import
+<div align="center">
+<img src="docs/images/lyrics-focus.png" alt="RVL Lyrics Focus mode showing large synced lyrics beside the album art" width="720">
+</div>
 
 ### Library and tools
 
@@ -166,6 +231,7 @@ All of these can be changed in **Preferences**.
 
 - Windows only
 - No network streaming, Chromecast or DLNA
+- No NVIDIA RTX or Intel driver upscaling; RVL uses its own upscalers instead
 - No interactive DVD or Blu-ray menus
 - The installer is not code-signed yet
 - Larger than most players, because the AI engine and FFmpeg are included
