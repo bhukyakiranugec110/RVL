@@ -322,6 +322,18 @@ def apply_rounded_rects_region(
         pass
 
 
+def glass_panel_rects(hwnd: int, width: int, height: int) -> list[tuple[int, int, int, int, int]]:
+    """Visible shape of a see-through glass window as (x, y, w, h, radius) in physical px; [] if it is not glass."""
+    multi = _MULTI_REGION_STATE.get(int(hwnd))
+    if multi:  # a row of separate glass capsules
+        return list(multi)
+    state = _DWM_STATE.get(int(hwnd))
+    if state is None or state[1] != "clear":
+        return []
+    region = _REGION_STATE.get(int(hwnd))
+    return [(0, 0, width, height, region[2] if region else 0)]
+
+
 def set_hwnd_owned_not_topmost(hwnd: int, owner_hwnd: int) -> None:
     """Ensure a floating overlay HWND is owned by MainWindow without forcing global WS_EX_TOPMOST."""
     if sys.platform != "win32" or not hwnd:

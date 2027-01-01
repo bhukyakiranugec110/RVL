@@ -24,7 +24,8 @@ It is a full music player too.
 **Picture**
 
 - **Tuned to your screen.** RVL reads your monitor's details from Windows and adjusts HDR and tone mapping to suit IPS, VA, OLED or Mini-LED. Screens it doesn't recognise use estimates, which you can change.
-- **AI upscaling included.** FSRCNNX, ArtCNN and Anime4K, plus AMD FSR and NVIDIA Image Scaling. They run on your graphics card with nothing extra to download.
+- **AI upscaling included.** FSRCNNX, ArtCNN and Anime4K, plus AMD FSR and NVIDIA Image Scaling. They run on your graphics card with nothing extra to download. NVIDIA RTX and Intel cards can use their own AI upscaling instead.
+- **HDR grading on the GPU.** Adjust exposure, contrast, shadows, midtones, highlights and saturation of HDR videos, or start from a preset.
 - **Automatic black-bar removal.** Switch it on and RVL finds the bars and crops them, or pick a crop yourself.
 - **Theatre Mode.** One click sets the picture, movie sound, subtitle brightness and full screen together.
 - **Frame comparison.** Put two videos side by side with wipe, difference and heatmap views, and measure them with PSNR and SSIM.
@@ -54,7 +55,7 @@ It is a full music player too.
 | SDR-to-HDR | ✅ | ✅ ¹ | ✅ | ✅ ¹ | ✅ |
 | Tuning by panel type (IPS, VA, OLED, Mini-LED) | ✅ | – | – | – | – |
 | FSRCNNX, ArtCNN and Anime4K included | ✅ | – | ➕ | – | – |
-| NVIDIA RTX / Intel driver upscaling | ❌ | ✅ | ✅ | ✅ | ✅ |
+| NVIDIA RTX / Intel driver upscaling | ✅ ⁴ | ✅ | ✅ | ✅ | ✅ |
 | Automatic black-bar removal | ✅ | – | ➕ | – | – |
 | Match the screen's refresh rate to the video | ✅ | – | ➕ | ✅ | ✅ |
 | Frame comparison with PSNR and SSIM | ✅ | – | – | – | – |
@@ -74,7 +75,7 @@ It is a full music player too.
 | macOS and Linux | ❌ | ✅ | ✅ | ❌ | ❌ |
 | Free and open source | ✅ | ✅ | ✅ | ✅ | ❌ |
 
-¹ Needs a supported NVIDIA graphics card. ² VideoLAN has demonstrated offline AI subtitles, but has not put them in a stable release. ³ Online translation is built in; offline needs a community plugin.
+¹ Needs a supported NVIDIA graphics card. ² VideoLAN has demonstrated offline AI subtitles, but has not put them in a stable release. ³ Online translation is built in; offline needs a community plugin. ⁴ Tested on Intel graphics. Not yet tested on an RTX card.
 
 Checked in January 2027 against each project's own documentation, release notes and source code, with third-party guides for a few PotPlayer entries. Players change, so if something is wrong or out of date, please [open an issue](https://github.com/bhukyakiranugec110/RVL/issues).
 
@@ -110,6 +111,8 @@ Checked in January 2027 against each project's own documentation, release notes 
 - 11 tone-mapping curves plus Auto, each with a plain-language description
 - Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels (estimated for screens not in RVL's panel list)
 - Upscaling and sharpening with FSR, NVIDIA Image Scaling, FSRCNNX, ArtCNN and Anime4K
+- Optional graphics-card upscaling: NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, plus RTX Video HDR (the RTX features are not yet tested on an RTX card)
+- HDR grading for HDR videos, with six sliders and six presets
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
 - SDR-to-HDR conversion when Windows HDR is on
 - Automatic black-bar detection, crop presets, zoom, rotation and deinterlacing
@@ -181,7 +184,7 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 
 ### Made for Windows
 
-- Dark interface with Acrylic, Mica or solid backgrounds, plus an optional iOS-inspired style
+- Dark interface with Acrylic, Mica or Frosted Glass backgrounds, plus an optional iOS-inspired style
 - Taskbar controls, Jump Lists and Windows media controls
 - Picture-in-Picture, multiple windows, Touch Mode and a command palette
 - Keyboard shortcuts and mouse actions you can change
@@ -231,7 +234,8 @@ All of these can be changed in **Preferences**.
 
 - Windows only
 - No network streaming, Chromecast or DLNA
-- No NVIDIA RTX or Intel driver upscaling; RVL uses its own upscalers instead
+- Graphics-card upscaling needs an NVIDIA RTX or Intel GPU and Direct3D 11. There is no AMD driver upscaling; use the built-in FSR instead
+- While a video is paused, seeking and frame stepping use the card's normal scaling until you press play
 - No interactive DVD or Blu-ray menus
 - The installer is not code-signed yet
 - Larger than most players, because the AI engine and FFmpeg are included

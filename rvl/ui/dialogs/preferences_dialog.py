@@ -323,9 +323,9 @@ class PreferencesDialog(QDialog):
         self.chk_reduce_motion.setChecked(bool(getattr(ic, "reduce_motion", False)))
 
         self.cmb_backdrop = QComboBox()
-        self.cmb_backdrop.addItem("Windows 11 Mica", "mica")
-        self.cmb_backdrop.addItem("Windows 11 Acrylic", "acrylic")
-        self.cmb_backdrop.addItem("Classic Fusion (None)", "none")
+        self.cmb_backdrop.addItem("Mica", "mica")
+        self.cmb_backdrop.addItem("Acrylic", "acrylic")
+        self.cmb_backdrop.addItem("Frosted Glass", "frost")
         self._set_data(self.cmb_backdrop, ic.win11_backdrop)
 
         self.chk_touch = QCheckBox("Touch Mode (larger controls + swipe/tap/pinch gestures)")

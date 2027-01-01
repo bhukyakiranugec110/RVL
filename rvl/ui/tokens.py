@@ -262,11 +262,11 @@ def resolve_video_style_tokens(
     """Resolve unified material tokens for Part A (Windows) and Part B (iOS Liquid Glass)."""
     style = "ios" if str(app_style or "").strip().lower() == "ios" else "windows"
     bd = str(backdrop or "acrylic").strip().lower()
-    if bd not in ("mica", "acrylic", "none"):
+    if bd not in ("mica", "acrylic", "frost", "none"):
         bd = "acrylic"
     os_trans = os_prefers_transparency() if os_transparency is None else bool(os_transparency)
     os_red_mot = os_prefers_reduced_motion() if os_reduced_motion is None else bool(os_reduced_motion)
-    # "Solid (No Backdrop)" forces solid opaque panels immediately alongside Reduce Transparency.
+    # "none" (what Reduce Transparency resolves to) forces solid opaque panels immediately alongside Reduce Transparency.
     eff_trans = (not bool(reduce_transparency)) and os_trans and (bd != "none")
     eff_motion = (not bool(reduce_motion)) and (not os_red_mot)
     light = False  # RVL is dark-only
@@ -282,6 +282,9 @@ def resolve_video_style_tokens(
     def glass(mica_rgba: str, acrylic_rgba: str) -> str:
         if not eff_trans:
             return solid_fallback
+        if bd == "frost":
+            # Milky tint over the picture that rvl_frost.glsl has already blurred and dimmed
+            return f"rgba(44, 51, 66, {int(mica_rgba.rsplit(',', 1)[1].strip(' )')) * 3 // 4})"
         return acrylic_rgba if is_acrylic else mica_rgba
 
     blur_mode = "clear" if eff_trans else "none"

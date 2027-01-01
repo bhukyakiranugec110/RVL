@@ -1,4 +1,4 @@
-"""Mica / Acrylic window background that works on every Windows 10/11 laptop.
+"""Mica / Acrylic / Frosted Glass window background that works on every Windows 10/11 laptop.
 
 Windows' own backdrop only exists on Windows 11 22H2+, needs a per-pixel-alpha main window (which would
 stop libmpv's video child window from showing in frameless PiP), and was hidden behind RVL's solid
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import random
 import sys
 from pathlib import Path
 
@@ -22,8 +23,9 @@ from PySide6.QtWidgets import QWidget
 _MATERIALS: dict[str, tuple[int, str, int]] = {
     "mica": (14, "#0D1018", 196),
     "acrylic": (40, "#06070B", 166),
+    "frost": (20, "#232936", 176),
 }
-SOLID_BG: dict[str, str] = {"mica": "#0D1018", "acrylic": "#06070B", "none": "#141620"}
+SOLID_BG: dict[str, str] = {"mica": "#0D1018", "acrylic": "#06070B", "frost": "#1B202B", "none": "#141620"}
 
 
 def _wallpaper_source() -> tuple[str, float]:
@@ -96,6 +98,13 @@ def render_material(wallpaper: QImage, width: int, height: int, backdrop: str) -
     return img
 
 
+def _make_grain(size: int = 128) -> QPixmap:
+    """Fine white speckle that gives frosted glass its texture."""
+    alpha = bytes(b % 13 for b in random.Random(7).randbytes(size * size))
+    data = b"".join(bytes((a, a, a, a)) for a in alpha)  # premultiplied white
+    return QPixmap.fromImage(QImage(data, size, size, size * 4, QImage.Format.Format_ARGB32_Premultiplied).copy())
+
+
 class WindowMaterial:
     """Shared material state: which backdrop is on, and one blurred picture per screen size."""
 
@@ -104,13 +113,14 @@ class WindowMaterial:
         self._source: tuple[str, float] | None = None
         self._small: QImage | None = None
         self._cache: dict[tuple[int, int, str], tuple[QPixmap, QImage]] = {}
+        self._grain: QPixmap | None = None
 
     @property
     def active(self) -> bool:
         return self.backdrop in _MATERIALS
 
     def configure(self, backdrop: str, see_through: bool) -> bool:
-        """Select mica / acrylic / none; ``see_through`` False forces solid. Returns True if it changed."""
+        """Select mica / acrylic / frost / none; ``see_through`` False forces solid. Returns True if it changed."""
         want = backdrop if (see_through and backdrop in _MATERIALS) else "none"
         changed = want != self.backdrop
         self.backdrop = want
@@ -154,6 +164,10 @@ class WindowMaterial:
         sy = max(0.0, min(pm.height() - sh, (o.y() - g.y()) * ky))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(QRectF(widget.rect()), pm, QRectF(sx, sy, sw, sh))
+        if self.backdrop == "frost":
+            if self._grain is None:
+                self._grain = _make_grain()
+            p.drawTiledPixmap(widget.rect(), self._grain)
         return True
 
     def caption_color(self, widget: QWidget, fallback: str) -> QColor:

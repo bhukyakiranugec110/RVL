@@ -592,11 +592,53 @@ BUILTIN_VIDEO_COLOR_PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
+HDR_GRADE_RANGES: dict[str, tuple[float, float]] = {
+    "exposure": (-2.0, 2.0),
+    "contrast": (-0.5, 0.5),
+    "shadows": (-1.0, 1.0),
+    "midtones": (-1.0, 1.0),
+    "highlights": (-1.0, 1.0),
+    "saturation": (-1.0, 1.0),
+}
+# exposure, contrast, shadows, midtones, highlights, saturation
+HDR_GRADE_PRESETS: dict[str, tuple[float, ...]] = {
+    "Neutral": (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    "Brighter": (0.55, 0.0, 0.15, 0.10, -0.10, 0.0),
+    "Dark scenes": (0.15, -0.06, 0.55, 0.15, 0.0, 0.04),
+    "Bright room": (0.80, -0.10, 0.45, 0.25, -0.20, 0.08),
+    "Deep cinema": (-0.05, 0.14, -0.15, 0.0, 0.10, 0.04),
+    "Vivid": (0.20, 0.10, 0.0, 0.10, 0.20, 0.22),
+}
+
+
+def hdr_grade_values(video_cfg: "VideoConfig") -> tuple[float, ...]:
+    return tuple(float(getattr(video_cfg, f"hdr_grade_{k}")) for k in HDR_GRADE_RANGES)
+
+
+def hdr_grade_preset_name(video_cfg: "VideoConfig") -> str:
+    """Name of the preset the sliders match, or "" when they were set by hand."""
+    cur = hdr_grade_values(video_cfg)
+    for name, vals in HDR_GRADE_PRESETS.items():
+        if all(abs(a - b) < 0.005 for a, b in zip(cur, vals)):
+            return name
+    return ""
+
+
+def apply_hdr_grade_preset(video_cfg: "VideoConfig", name: str) -> bool:
+    vals = HDR_GRADE_PRESETS.get(name)
+    if vals is None:
+        return False
+    for key, val in zip(HDR_GRADE_RANGES, vals):
+        setattr(video_cfg, f"hdr_grade_{key}", val)
+    return True
+
+
 def apply_color_profile_to_config(video_cfg: "VideoConfig", profile_name: str) -> bool:
     """Apply a saved or built-in Video Color Correction & HDR profile onto *video_cfg*."""
     prof = video_cfg.saved_looks.get(profile_name) or BUILTIN_VIDEO_COLOR_PROFILES.get(profile_name)
     if not isinstance(prof, dict):
         return False
+    video_cfg.hdr_grade = False  # a profile saved with HDR grading switches it back on below
     _merge_dataclass(video_cfg, prof)
     video_cfg.color_profile_name = profile_name
     return True
@@ -631,7 +673,7 @@ def resolve_data_dir(config_base_dir: Path | None = None, configured_data_dir: s
 @dataclass
 class InterfaceConfig:
     theme: str = "dark"  # dark-only
-    win11_backdrop: str = "acrylic"  # mica | acrylic | none
+    win11_backdrop: str = "acrylic"  # mica | acrylic | frost
     last_open_dir: str = ""  # folder of the last file/folder opened via the Open dialogs
     remember_window: bool = True
     window_x: int = -1
@@ -693,6 +735,15 @@ class VideoConfig:
     hdr_shadow_lift: float = 0.0
     hdr_bright_boost: float = 0.0
     hdr_tone_trc: str = "auto"
+    hdr_grade: bool = False  # grade HDR video in real light on the GPU; every control below is 0 when neutral
+    hdr_grade_exposure: float = 0.0  # stops, -2 .. 2
+    hdr_grade_contrast: float = 0.0  # -0.5 .. 0.5
+    hdr_grade_shadows: float = 0.0  # -1 .. 1
+    hdr_grade_midtones: float = 0.0
+    hdr_grade_highlights: float = 0.0
+    hdr_grade_saturation: float = 0.0
+    driver_upscale: bool = False  # NVIDIA RTX / Intel Video Super Resolution, picked from the active GPU
+    rtx_video_hdr: bool = False  # NVIDIA RTX Video HDR for the "SDR to HDR" mode
     color_range_mode: str = "auto"  # auto | limited | full
     dither_algo: str = "error-diffusion"  # error-diffusion | fruit | ordered | no
     exposure_boost: float = 0.0  # -0.5 .. 0.8
@@ -994,6 +1045,9 @@ class AppConfig:
         if getattr(cfg.interface, "app_style", "windows") not in ("windows", "ios"):
             cfg.interface.app_style = "windows"
         cfg.interface.theme = "dark"
+        if cfg.interface.win11_backdrop not in ("mica", "acrylic", "frost"):
+            # "none" was the old Solid choice, which Frosted Glass replaced (Reduce Transparency is the solid look)
+            cfg.interface.win11_backdrop = "frost" if cfg.interface.win11_backdrop == "none" else "acrylic"
         if cfg.interface.appearance_preset not in ("auto", "aurora", "lagoon", "sunset_vice"):
             cfg.interface.appearance_preset = "auto"
         cfg.interface.reduce_transparency = bool(cfg.interface.reduce_transparency)
@@ -1017,6 +1071,8 @@ class AppConfig:
         cfg.audio.widener_dry_mix = max(0.0, min(1.0, float(cfg.audio.widener_dry_mix)))
         if cfg.video.hdr_mode not in ("auto", "passthrough", "tonemap", "sdr_to_hdr"):
             cfg.video.hdr_mode = "auto"
+        for key, (lo, hi) in HDR_GRADE_RANGES.items():
+            setattr(cfg.video, f"hdr_grade_{key}", max(lo, min(hi, float(getattr(cfg.video, f"hdr_grade_{key}")))))
         cfg.video.hdr_contrast_recovery = max(0.0, min(1.0, float(cfg.video.hdr_contrast_recovery)))
         cfg.video.hdr_shadow_lift = max(0.0, min(2.0, float(cfg.video.hdr_shadow_lift)))
         cfg.video.hdr_bright_boost = max(0.0, min(2.0, float(cfg.video.hdr_bright_boost)))

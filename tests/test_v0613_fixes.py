@@ -129,8 +129,9 @@ def test_solid_fallback_and_glass_override(win) -> None:
         assert win.act_force_glass.isChecked()
         win._set_force_transparency(False)
         assert not mat.active
+    # "Solid" became Frosted Glass; an old saved "none" must land there too
     win._set_window_backdrop("none")
-    assert not mat.active
+    assert mat.active and mat.backdrop == "frost"
 
 
 def test_window_position_is_always_visible() -> None:

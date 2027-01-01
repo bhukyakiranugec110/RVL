@@ -73,6 +73,7 @@ class GpuAdapterInfo:
     description: str
     vram_mb: int
     is_software: bool
+    vendor_id: int = 0
 
 
 def set_sleep_inhibition(inhibit_display: bool, inhibit_system: bool) -> None:
@@ -192,6 +193,7 @@ def enumerate_gpu_adapters() -> list[GpuAdapterInfo]:
                         description=desc.Description.strip(),
                         vram_mb=int(desc.DedicatedVideoMemory // (1024 * 1024)),
                         is_software=is_sw,
+                        vendor_id=int(desc.VendorId),
                     )
                 )
             ad_rel(ad_ptr)
@@ -226,23 +228,39 @@ def is_integrated_adapter(ad: GpuAdapterInfo) -> bool:
     return False
 
 
-def is_integrated_gpu_active(preferred_adapter: str = "") -> bool:
-    """Return True when the GPU that draws the video is integrated (e.g., Intel Iris Xe / UHD).
+def active_gpu_adapter(preferred_adapter: str = "") -> GpuAdapterInfo | None:
+    """Return the GPU that draws the video.
 
     That is the adapter chosen in Preferences, else DXGI adapter 0, which is what libmpv uses by default.
     On Intel + NVIDIA laptops the NVIDIA card being present does not mean it does the drawing.
     """
     hw = [a for a in enumerate_gpu_adapters() if not a.is_software]
     if not hw:
-        return False
-    target: GpuAdapterInfo | None = None
+        return None
     pref_low = preferred_adapter.strip().lower()
     if pref_low:
         for a in hw:
             if a.description.strip().lower() == pref_low or pref_low in a.description.strip().lower():
-                target = a
-                break
-    return is_integrated_adapter(target or min(hw, key=lambda a: a.index))
+                return a
+    return min(hw, key=lambda a: a.index)
+
+
+def is_integrated_gpu_active(preferred_adapter: str = "") -> bool:
+    """Return True when the GPU that draws the video is integrated (e.g., Intel Iris Xe / UHD)."""
+    ad = active_gpu_adapter(preferred_adapter)
+    return ad is not None and is_integrated_adapter(ad)
+
+
+def driver_upscaler_of(ad: GpuAdapterInfo | None) -> str:
+    """Which driver AI upscaler a GPU offers: "nvidia" (RTX cards only), "intel" or ""."""
+    if ad is None:
+        return ""
+    name = ad.description.lower()
+    if ad.vendor_id == 0x10DE or "nvidia" in name:
+        return "nvidia" if "rtx" in name else ""
+    if ad.vendor_id == 0x8086 or "intel" in name:
+        return "intel"
+    return ""
 
 
 def set_windows_gpu_preference(exe_path: str, preference: int) -> bool:

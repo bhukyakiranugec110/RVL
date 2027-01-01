@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 from pathlib import Path
 import sys
 import threading
@@ -36,10 +37,11 @@ from rvl.engine.disc_utils import find_matching_subtitles
 from rvl.engine.option_mapper import (
     apply_quality_profile_to_config,
     build_mpv_options,
-    build_video_filter_list,
     compute_video_crop_rect,
     is_4k_uhd_source,
     is_crop_ratio_matching_shape,
+    plan_driver_upscale,
+    scale_crop_rect,
     should_bypass_upscaling_shaders,
 )
 from rvl.engine.subtitle_utils import prepare_subtitle_for_mpv
@@ -61,8 +63,11 @@ from rvl.engine.win32_display import (
     HardwareBrightnessManager,
     RefreshRateManager,
     WindowsHdrInfo,
+    active_gpu_adapter,
+    driver_upscaler_of,
+    enumerate_gpu_adapters,
     get_display_resolution,
-    is_integrated_gpu_active,
+    is_integrated_adapter,
     query_active_audio_endpoint_info,
     query_windows_hdr_info,
 )
@@ -206,6 +211,7 @@ class MpvController(QObject):
     file_loaded = Signal()
     error_occurred = Signal(str)
     renderer_fallback_notice = Signal(str)
+    driver_upscale_changed = Signal()
     input_action_triggered = Signal(str)
     mouse_moved_over_video = Signal(int, int, bool)  # x, y, button_down
     stream_info_ready = Signal(object)
@@ -246,7 +252,28 @@ class MpvController(QObject):
         self._cached_display_caps: DisplayCapabilities = DisplayCapabilities()
         self._source_fps: float = 0.0
         self.refresh_display_telemetry()
-        self._is_integrated_gpu = is_integrated_gpu_active(config.video.gpu_adapter)
+        self._is_integrated_gpu = False
+        self._gpu_name = ""
+        self._driver_vendor = ""  # driver AI upscaler of the GPU that draws: "nvidia" (RTX), "intel" or ""
+        self._driver_scale = 0.0
+        self._driver_vf: list[str] = []
+        self._driver_still = False  # AI upscaler swapped for the driver's plain one, see _enter_driver_still
+        self._is_paused = False
+        self._step_until = 0.0
+        self._pending_step: Any = None
+        self._crop_checks = 0
+        self._crop_timer = QTimer(self)
+        self._crop_timer.setInterval(50)
+        self._crop_timer.timeout.connect(self._check_crop)
+        self._driver_resume_timer = QTimer(self)
+        self._driver_resume_timer.setSingleShot(True)
+        self._driver_resume_timer.setInterval(150)
+        self._driver_resume_timer.timeout.connect(self._leave_driver_still)
+        self._driver_refused: set[str] = set()  # "upscale" / "hdr" once the driver said no
+        self._hdr_source: tuple[bool, float] = (False, 1000.0)
+        self._frost_on = False
+        self._frost_opts: dict[str, str] = {"fg_count": "0"}
+        self._note_active_gpu(config)
         self._dac_caps = DacCaps()
         self._exclusive_blocked_id: str | None = None  # device that refused exclusive mode this session
         self._dsd_blocked_id: str | None = None
@@ -355,6 +382,7 @@ class MpvController(QObject):
                     elif gpu_api == "vulkan":
                         kwargs["vulkan_device"] = self.config.video.gpu_adapter
                 instance = mpv.MPV(**kwargs)
+                self._active_gpu_api = gpu_api if vo_name == "gpu-next" else ""
                 instance["demuxer-lavf-o"] = {"protocol_whitelist": "file,crypto,data,pipe,fd,bluray,dvd,dshow"}
                 instance["stream-lavf-o"] = {"protocol_whitelist": "file,crypto,data,pipe,fd,bluray,dvd,dshow"}
                 if idx > 0:
@@ -371,6 +399,8 @@ class MpvController(QObject):
             msg = message.strip()
             if msg:
                 self._raw_event_signal.emit({"event": "rvl-log-error", "component": component, "text": msg})
+        elif loglevel == "warn" and "d3d11vpp" in component:
+            self._raw_event_signal.emit({"event": "rvl-driver-refused", "text": message.strip()})
 
     def _bind_observers(self) -> None:
         observed = (
@@ -414,7 +444,7 @@ class MpvController(QObject):
         for prop_name in observed:
             self.player.observe_property(prop_name, _throttled_prop_cb)
 
-        @self.player.event_callback("file-loaded", "end-file", "audio-reconfig")
+        @self.player.event_callback("file-loaded", "end-file", "audio-reconfig", "video-reconfig", "seek", "playback-restart")
         def _on_event(event: Any) -> None:
             try:
                 ev = event.as_dict() if hasattr(event, "as_dict") else dict(event)
@@ -466,6 +496,9 @@ class MpvController(QObject):
         elif name == "duration":
             self.duration_changed.emit(float(value) if value is not None else 0.0)
         elif name == "pause":
+            self._is_paused = bool(value)
+            if self._driver_still and not self._is_paused:
+                self._driver_resume_timer.start()  # not at once: stepping a frame also unpauses for a moment
             self.paused_changed.emit(bool(value))
         elif name == "idle-active":
             self.idle_changed.emit(bool(value))
@@ -481,6 +514,7 @@ class MpvController(QObject):
             self.media_title_changed.emit(str(value or ""))
         elif name == "video-params":
             vp = dict(value) if isinstance(value, dict) else {}
+            self._note_hdr_source(vp)
             hdr_now = self._is_hdr_video_params(vp)
             vw = int(vp.get("w") or 0)
             vh = int(vp.get("h") or 0)
@@ -545,6 +579,7 @@ class MpvController(QObject):
             vp = self.get_prop("video-params", {})
             need_reapply = bool(self._awaiting_video_params)
             if isinstance(vp, dict) and vp:
+                self._note_hdr_source(vp)
                 hdr_now = self._is_hdr_video_params(vp)
                 vw = int(vp.get("w") or 0)
                 vh = int(vp.get("h") or 0)
@@ -599,6 +634,14 @@ class MpvController(QObject):
                 self.error_occurred.emit(err_txt)
             if not self._suppress_eof_until_load:
                 self.eof_reached.emit(reason)
+        elif ev_name == "seek":
+            self._enter_driver_still()
+        elif ev_name == "playback-restart":
+            self._run_pending_step()
+        elif ev_name == "video-reconfig":
+            self._watch_crop()
+        elif ev_name == "rvl-driver-refused":
+            self._on_driver_refused(self._decode_mpv_text(ev.get("text"), ""))
         elif ev_name == "rvl-log-error":
             text = self._decode_mpv_text(ev.get("text"), "")
             comp = self._decode_mpv_text(ev.get("component"), "")
@@ -985,7 +1028,11 @@ class MpvController(QObject):
         if cfg.audio.device != self._last_endpoint_query_device:
             self.get_audio_endpoint_info()
         hdr_info, disp_size = self.refresh_display_telemetry()
-        self._is_integrated_gpu = is_integrated_gpu_active(cfg.video.gpu_adapter)
+        self._note_active_gpu(cfg)
+        if not cfg.video.driver_upscale:
+            self._driver_refused.discard("upscale")  # switching it off and on again retries
+        if not cfg.video.rtx_video_hdr:
+            self._driver_refused.discard("hdr")
         eff_source_size = (
             (3840, 2160)
             if (self._is_integrated_gpu and self._awaiting_video_params and self._video_width == 0 and not self._is_audio_only)
@@ -1018,7 +1065,19 @@ class MpvController(QObject):
             windows_gain_db=windows_gain,
             exclusive_blocked=self._exclusive_blocked_id == self._audio_endpoint_info.device_id,
             dsd_direct_ok=dsd_ok,
+            driver_vendor=self._usable_driver_vendor("upscale"),
+            rtx_hdr_ok=self._usable_driver_vendor("hdr") == "nvidia",
+            hdr_source=self._hdr_source,
         )
+        self._driver_scale = self._plan_driver_scale(eff_source_size, disp_size)
+        self._driver_vf = list(opts["vf"])
+        if self._is_paused and self._driver_scale > 0.0 and not initial:
+            crop_same = opts["video-crop"] == self._last_applied_opts.get("video-crop", "")
+            if not crop_same or self._normalize_prop_val("vf", opts["vf"]) != self._last_applied_opts.get("vf", ""):
+                self._driver_still = True
+        if self._driver_still:
+            opts["vf"] = self._still_filters()
+        self._add_frost(opts)
         skip_on_live = {"vo", "gpu-api", "d3d11-adapter", "vulkan-device"} if not initial else set()
         need_ao_reload = False
         self._applying_config = True
@@ -1031,10 +1090,15 @@ class MpvController(QObject):
                     cur_norm = self._normalize_prop_val(k, v)
                     if self._opts_equal(prev_norm, cur_norm):
                         continue
-                if self.set_prop(k, v) and not initial and k in ("audio-exclusive", "audio-spdif", "audio-device"):
+                applied = self.set_prop(k, v)
+                if k == "vf" and not applied and not self._is_shutdown and "d3d11vpp" in str(v):
+                    self._raw_event_signal.emit({"event": "rvl-driver-refused", "text": ""})
+                if applied and not initial and k in ("audio-exclusive", "audio-spdif", "audio-device"):
                     need_ao_reload = True
         finally:
             self._applying_config = False
+        if not initial:
+            self._watch_crop()
         if need_ao_reload and self._current_item is not None and not self._is_shutdown:
             try:
                 self.player.command("ao-reload")
@@ -1042,6 +1106,140 @@ class MpvController(QObject):
                 pass
         if not initial:
             self._apply_hardware_brightness()
+
+    def _note_active_gpu(self, cfg: AppConfig) -> None:
+        ad = active_gpu_adapter(cfg.video.gpu_adapter)
+        self._gpu_name = ad.description if ad else ""
+        self._is_integrated_gpu = ad is not None and is_integrated_adapter(ad)
+        self._driver_vendor = driver_upscaler_of(ad)
+
+    def _note_hdr_source(self, vp: dict[str, Any]) -> None:
+        try:
+            peak = float(vp.get("max-luma") or 0.0)
+        except (TypeError, ValueError):
+            peak = 0.0
+        self._hdr_source = (str(vp.get("gamma", "")).lower() == "hlg", peak if peak >= 100.0 else 1000.0)
+
+    def _usable_driver_vendor(self, feature: str) -> str:
+        """Driver upscaler RVL may ask for. It only works on Direct3D 11 and until the driver has refused it."""
+        if self._active_gpu_api != "d3d11" or feature in self._driver_refused:
+            return ""
+        return self._driver_vendor
+
+    def _plan_driver_scale(self, source: tuple[int, int], display: tuple[int, int]) -> float:
+        if self._is_audio_only:
+            return 0.0
+        return plan_driver_upscale(self.config, self._usable_driver_vendor("upscale"), source, display)
+
+    def _on_driver_refused(self, text: str) -> None:
+        """The driver would not switch its AI on: go back to RVL's own scaling instead of a plain stretch."""
+        before = len(self._driver_refused)
+        self._driver_refused.add("hdr" if "hdr" in text.lower() else "upscale")
+        if not text:
+            self._driver_refused.add("hdr")
+        if len(self._driver_refused) != before:
+            self.apply_config(self.config)
+            self.driver_upscale_changed.emit()
+
+    def _watch_crop(self) -> None:
+        if self._last_applied_opts.get("video-crop") and not self._is_shutdown:
+            self._crop_checks = 40
+            self._crop_timer.start()
+
+    def _check_crop(self) -> None:
+        """mpv drops a crop that does not fit the frame on screen, which happens when the driver upscaler changes the
+        frame size a moment after the crop was set. Set it again once the new size is showing."""
+        want = str(self._last_applied_opts.get("video-crop") or "")
+        self._crop_checks -= 1
+        if not want or self._crop_checks <= 0 or self._is_shutdown:
+            self._crop_timer.stop()
+            return
+        out = self.get_prop("video-out-params", {}) or {}
+        width = int(out.get("w") or 0) if isinstance(out, dict) else 0
+        if abs(width - self._video_width * (self._driver_scale or 1.0)) > 2:
+            return
+        if str(self.get_prop("video-crop", "") or "") != want:
+            self.set_prop("video-crop", want)
+        else:
+            self._crop_timer.stop()
+
+    def _still_filters(self) -> list[str]:
+        return [re.sub(r"scaling-mode=\w+", "scaling-mode=standard", f) for f in self._driver_vf]
+
+    def _enter_driver_still(self) -> None:
+        """The AI upscaler needs moving frames before it shows anything, so a paused seek or step would keep the
+        old picture. Use the driver's plain scaler until playback resumes."""
+        if self._is_paused and self._driver_scale > 0.0 and not self._driver_still:
+            self._driver_still = True
+            self.set_prop("vf", self._still_filters())
+
+    def _leave_driver_still(self) -> None:
+        if self._driver_still and not self._is_paused:
+            if time.monotonic() < self._step_until:
+                self._driver_resume_timer.start()
+                return
+            self._driver_still = False
+            self.set_prop("vf", self._driver_vf)
+
+    def driver_upscaler_name(self) -> str:
+        return {"nvidia": "NVIDIA RTX Super Resolution", "intel": "Intel Video Super Resolution"}.get(self._driver_vendor, "")
+
+    def is_hdr_video(self) -> bool:
+        return bool(self._is_hdr_content and self._video_width > 0)
+
+    def has_rtx(self) -> bool:
+        return self._driver_vendor == "nvidia"
+
+    def driver_upscale_status(self) -> str:
+        """One plain sentence on what the graphics driver's upscaler is doing right now."""
+        v = self.config.video
+        name = self.driver_upscaler_name()
+        if not name:
+            rtx = next((a.description for a in enumerate_gpu_adapters() if driver_upscaler_of(a) == "nvidia"), "")
+            if rtx:
+                return f"{rtx} is here, but {self._gpu_name} draws RVL. Pick the RTX card in Preferences > Video, then restart RVL."
+            return f"Needs an NVIDIA RTX or Intel graphics card. This PC uses {self._gpu_name or 'an unknown card'}."
+        if self._active_gpu_api != "d3d11" or v.gpu_api == "vulkan":
+            return f"{name} needs Direct3D 11. Choose it in Preferences > Video."
+        if not v.driver_upscale:
+            return f"{name} can sharpen videos smaller than your screen."
+        if v.profile == "bit_perfect":
+            return "Waiting: the Bit-Perfect profile leaves the picture untouched."
+        if "upscale" in self._driver_refused:
+            return f"{name} did not start on this PC, so RVL is using its own upscaler."
+        if v.unscaled:
+            return "Waiting: 1:1 Original Pixel Mode is on."
+        if self._video_width <= 0 or self._is_audio_only:
+            return f"{name} is ready. It starts with the next video."
+        if self._driver_scale <= 0.0:
+            return f"{name} is ready. This video already fills your screen, so it is not needed."
+        w, h = self._video_width, self._video_height
+        return f"{name} is on: {w}x{h} to {round(w * self._driver_scale)}x{round(h * self._driver_scale)}."
+
+    def _add_frost(self, opts: dict[str, Any]) -> None:
+        """Frosted Glass is the last shader, so it blurs the finished picture."""
+        frost = self.shaders_dir / "rvl_frost.glsl"
+        if self._frost_on and self.config.video.profile != "bit_perfect" and frost.is_file():
+            opts["glsl-shaders"] = [*opts["glsl-shaders"], str(frost)]
+            opts["glsl-shader-opts"] = {**opts["glsl-shader-opts"], **self._frost_opts}
+
+    def set_frost(self, on: bool, panels: list[tuple[float, float, float, float, float]]) -> None:
+        """Blur the video behind these panels: (x, y, w, h, radius) in physical px from the picture's corner."""
+        opts = {"fg_count": str(len(panels)), "fg_blur": f"{max(16, self._video_surface_height() // 32)}"}
+        for i, rect in enumerate(panels):
+            opts.update({f"fg{i}_{k}": f"{val:.0f}" for k, val in zip("xywhr", rect)})
+        if on == self._frost_on and opts == self._frost_opts:
+            return
+        toggled = on != self._frost_on
+        self._frost_on, self._frost_opts = on, opts
+        if toggled:
+            self.apply_config(self.config)
+        elif on and any("rvl_frost" in str(s) for s in self._last_applied_opts.get("glsl-shaders", [])):
+            live = {k: v for k, v in self._last_applied_opts.get("glsl-shader-opts", {}).items() if not k.startswith("fg")}
+            self.set_prop_async("glsl-shader-opts", {**live, **opts})
+
+    def _video_surface_height(self) -> int:
+        return int(self._cached_display_resolution[1] or 1080)
 
     def _apply_hardware_brightness(self) -> None:
         target = int(getattr(self.config.video, "hw_screen_brightness", -1))
@@ -1252,19 +1450,34 @@ class MpvController(QObject):
         except Exception:
             pass
 
+    def _step(self, command: str, label: str) -> None:
+        def go() -> None:
+            self._step_until = time.monotonic() + 0.6
+            try:
+                self.player.command(command)
+                self.show_osd(label)
+            except Exception:
+                pass
+
+        was_still = self._driver_still
+        self._enter_driver_still()
+        if self._driver_still and not was_still:
+            # A step is lost while mpv redraws through the plain scaler, so it waits for "playback-restart"
+            self._pending_step = go
+            QTimer.singleShot(800, self, self._run_pending_step)
+        elif self._pending_step is None:
+            go()
+
+    def _run_pending_step(self) -> None:
+        go, self._pending_step = self._pending_step, None
+        if go is not None and self._is_paused:
+            go()
+
     def frame_step(self) -> None:
-        try:
-            self.player.command("frame-step")
-            self.show_osd("Frame +1")
-        except Exception:
-            pass
+        self._step("frame-step", "Frame +1")
 
     def frame_back_step(self) -> None:
-        try:
-            self.player.command("frame-back-step")
-            self.show_osd("Frame -1")
-        except Exception:
-            pass
+        self._step("frame-back-step", "Frame -1")
 
     def get_cached_speed(self) -> float:
         """Return observed playback speed without blocking on libmpv's core/VO lock."""
@@ -1280,6 +1493,8 @@ class MpvController(QObject):
             self._last_applied_opts[name] = self._copy_opt_val(value)
             if isinstance(value, bool):
                 val_str = "yes" if value else "no"
+            elif isinstance(value, dict):
+                val_str = ",".join(f"{k}={v}" for k, v in value.items())
             else:
                 val_str = str(value)
             self.player.command_async("set", name, val_str)
@@ -1380,6 +1595,7 @@ class MpvController(QObject):
         if self.config.video.profile == "bit_perfect":
             self.set_prop_async("video-crop", "")
             return "", "disabled in Bit-Perfect video profile"
+        self._enter_driver_still()
         raw = str(crop_spec or "").strip()
         if not raw:
             self.set_prop_async("video-crop", "")
@@ -1406,12 +1622,12 @@ class MpvController(QObject):
                 self._maybe_start_crop_detect()
                 return "", "detecting black bars..."
             rect = compute_video_crop_rect("auto_bars", (w, h), par, active_rect=self._active_picture_rect)
-            self.set_prop_async("video-crop", rect)
+            self.set_prop_async("video-crop", scale_crop_rect(rect, self._driver_scale, (w, h)))
             if not rect:
                 return "", "No black bars detected"
             return rect, rect
         rect = compute_video_crop_rect(raw, (w, h), par, active_rect=self._active_picture_rect)
-        self.set_prop_async("video-crop", rect)
+        self.set_prop_async("video-crop", scale_crop_rect(rect, self._driver_scale, (w, h)))
         if is_crop_ratio_matching_shape(raw, (w, h), par, active_rect=self._active_picture_rect, tol=0.02):
             return rect, "Already this shape"
         if not rect:
@@ -1433,9 +1649,6 @@ class MpvController(QObject):
     def set_unscaled_fast(self, unscaled: bool) -> None:
         eff = "yes" if (self.config.video.profile == "bit_perfect" or unscaled) else "no"
         self.set_prop_async("video-unscaled", eff)
-
-    def sync_video_filters_fast(self) -> None:
-        self.set_prop_async("vf", build_video_filter_list(self.config))
 
     def set_speed(self, speed: float) -> None:
         if self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect":
@@ -1632,6 +1845,18 @@ class MpvController(QObject):
             self.error_occurred.emit(f"Failed to load subtitle: {exc}")
             return False
 
+    def _clean_screenshot(self, *command: str) -> None:
+        """Save the picture without the frosting that lies behind RVL's menus and controls."""
+        opts = self._last_applied_opts.get("glsl-shader-opts") or {}
+        frosted = self._frost_on and isinstance(opts, dict) and opts.get("fg_count", "0") != "0"
+        if frosted:
+            self.set_prop("glsl-shader-opts", {**opts, "fg_count": "0"})
+        try:
+            self.player.command(*command)
+        finally:
+            if frosted:
+                self.set_prop("glsl-shader-opts", {**opts, **self._frost_opts})
+
     def take_snapshot(self) -> str | None:
         snap_dir = self.config.video.snapshot_dir
         if not snap_dir:
@@ -1643,7 +1868,7 @@ class MpvController(QObject):
             Path(snap_dir).mkdir(parents=True, exist_ok=True)
             self.set_prop("screenshot-directory", snap_dir)
         try:
-            self.player.command("screenshot", "video")
+            self._clean_screenshot("screenshot", "video")
             self.show_osd(f"Snapshot saved to {snap_dir}")
             return snap_dir
         except Exception as exc:
@@ -1653,7 +1878,7 @@ class MpvController(QObject):
     def capture_frame_to_file(self, out_path: str | Path) -> bool:
         """Save exact current video frame for pinning/frame comparison."""
         try:
-            self.player.command("screenshot-to-file", str(out_path), "video")
+            self._clean_screenshot("screenshot-to-file", str(out_path), "video")
             return Path(out_path).is_file()
         except Exception:
             return False

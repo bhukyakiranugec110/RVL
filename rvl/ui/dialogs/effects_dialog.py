@@ -40,11 +40,14 @@ from PySide6.QtWidgets import (
 from rvl.config.profiles import QUALITY_PROFILES, UPSCALE_PRESET_LABELS
 from rvl.config.settings import (
     BUILTIN_VIDEO_COLOR_PROFILES,
+    HDR_GRADE_RANGES,
     AppConfig,
     SubtitleConfig,
     apply_audio_profile_to_config,
     apply_color_profile_to_config,
+    apply_hdr_grade_preset,
     apply_output_profile_to_audio,
+    hdr_grade_values,
     save_current_to_output_profile,
 )
 from rvl.engine.audiophile import set_audiophile_mode
@@ -71,6 +74,7 @@ from rvl.engine.display_profiler import PANEL_CLASS_LABELS
 from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.audiophile_page import AudiophilePage
+from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel
 from rvl.ui.icons import parse_ui_color
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
@@ -559,6 +563,16 @@ class EffectsDialog(QDialog):
         for col in range(3):
             hg.setColumnStretch(col, 1)
         layout.addWidget(hdr_box)
+
+        self.hdr_grade_panel = HdrGradePanel(self.config, self.mpv_ctrl, QCheckBox)
+        self.driver_upscale_panel = DriverUpscalePanel(self.config, self.mpv_ctrl, QCheckBox)
+        for title, panel in (("HDR Grading (GPU)", self.hdr_grade_panel), ("Graphics Card Upscaling", self.driver_upscale_panel)):
+            gpu_box = QGroupBox(title)
+            gpu_lay = QVBoxLayout(gpu_box)
+            gpu_lay.setContentsMargins(8, 6, 8, 6)
+            gpu_lay.addWidget(panel)
+            layout.addWidget(gpu_box)
+            panel.changed.connect(self.config_applied)
 
         # Noise Reduction + Upscaling + Custom Shader Chain Editor (compact grid)
         up_box = QGroupBox("Noise Reduction, Upscaling && Custom Shader Chain")
@@ -1607,6 +1621,8 @@ class EffectsDialog(QDialog):
             self.sld_hdr_bright.setValue(int(round(v.hdr_bright_boost * 100)))
             self.lbl_hdr_bright.setText(f"{v.hdr_bright_boost:.2f}")
             self.chk_icc_auto.setChecked(v.icc_profile_auto)
+            self.hdr_grade_panel.refresh()
+            self.driver_upscale_panel.refresh()
             self._set_combo_data(self.cmb_nr, v.noise_reduction)
             self._set_combo_data(self.cmb_nr_mode, v.noise_reduction_mode)
             self._set_combo_data(self.cmb_scale, v.scale)
@@ -2031,6 +2047,8 @@ class EffectsDialog(QDialog):
             "vibrance": float(v.vibrance),
             "adaptive_dr": float(v.adaptive_dr),
             "lut_path": str(v.lut_path),
+            "hdr_grade": bool(v.hdr_grade),
+            **{f"hdr_grade_{k}": x for k, x in zip(HDR_GRADE_RANGES, hdr_grade_values(v))},
         }
 
     def _save_named_look(self) -> None:
@@ -2267,6 +2285,9 @@ class EffectsDialog(QDialog):
         self.chk_deband.setChecked(False)
         self.edit_lut.setText("")
         self.config.video.lut_path = ""
+        apply_hdr_grade_preset(self.config.video, "Neutral")
+        self.config.video.hdr_grade = False
+        self.hdr_grade_panel.refresh()
         self.config.video.hdr_tone_trc = "auto"
         self.config.video.target_peak = "auto"
         self.config.video.hdr_reference_white = "auto"

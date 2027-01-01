@@ -20,13 +20,14 @@ from PySide6.QtWidgets import (
 )
 
 from rvl.config.profiles import QUALITY_PROFILES
-from rvl.config.settings import AppConfig
+from rvl.config.settings import AppConfig, apply_hdr_grade_preset
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import TONE_MAPPING_LABELS, VALID_GAMUT_MODES, VALID_SCALERS, VALID_TONE_MAPPINGS, apply_quality_profile_to_config
 from rvl.engine.display_profiler import PANEL_CLASS_LABELS
 from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.dialogs.effects_dialog import EffectsDialog
+from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel
 from rvl.ui.icons import line_icon
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
@@ -496,6 +497,20 @@ class IosEffectsSheet(QDialog):
         hl.addWidget(self.tgl_icc)
         lay.addWidget(c_hdr)
 
+        self.hdr_grade_panel = HdrGradePanel(self.config, self.mpv_ctrl, _IosToggleSwitch)
+        self.driver_upscale_panel = DriverUpscalePanel(self.config, self.mpv_ctrl, _IosToggleSwitch)
+        for title, panel in (("HDR grading", self.hdr_grade_panel), ("Graphics card upscaling", self.driver_upscale_panel)):
+            card = _glass_card(page)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(14, 10, 14, 10)
+            cl.setSpacing(8)
+            head = QLabel(title)
+            head.setFont(ui_font(14, QFont.Weight.Bold))
+            cl.addWidget(head)
+            cl.addWidget(panel)
+            lay.addWidget(card)
+            panel.changed.connect(self._gpu_panel_changed)
+
         # 4. Collapsible Noise Reduction & Upscaling card showing current values as chips
         c_nr = _glass_card(page)
         nl = QVBoxLayout(c_nr)
@@ -680,6 +695,8 @@ class IosEffectsSheet(QDialog):
             self.sld_shadow.setValue(int(round(v.hdr_shadow_lift * 100.0)))
             self.sld_bright.setValue(int(round(v.hdr_bright_boost * 100.0)))
             self.tgl_icc.setChecked(bool(v.icc_profile_auto))
+            self.hdr_grade_panel.refresh()
+            self.driver_upscale_panel.refresh()
             self._set_combo(self.cmb_nr, v.noise_reduction)
             self._set_combo(self.cmb_scale, v.scale)
             self._set_combo(self.cmb_cscale, v.cscale)
@@ -742,12 +759,17 @@ class IosEffectsSheet(QDialog):
         self.mpv_ctrl.apply_config(self.config)
         self.config_applied.emit()
 
+    def _gpu_panel_changed(self) -> None:
+        self.mpv_ctrl.apply_config(self.config)
+        self.config_applied.emit()
+
     def _begin_compare(self) -> None:
         v = self.config.video
         keys = (
             "hdr_contrast_recovery",
             "hdr_shadow_lift",
             "hdr_bright_boost",
+            "hdr_grade",
             "exposure_boost",
             "filmic_contrast",
             "vibrance",
@@ -760,7 +782,7 @@ class IosEffectsSheet(QDialog):
         )
         self._saved_hdr_snapshot = {k: getattr(v, k) for k in keys}
         for k in keys:
-            setattr(v, k, 0.0)
+            setattr(v, k, False if k == "hdr_grade" else 0.0)
         self.mpv_ctrl.apply_config(self.config)
 
     def _end_compare(self) -> None:
@@ -779,6 +801,8 @@ class IosEffectsSheet(QDialog):
         v.hdr_contrast_recovery = 0.0
         v.hdr_shadow_lift = 0.0
         v.hdr_bright_boost = 0.0
+        v.hdr_grade = False
+        apply_hdr_grade_preset(v, "Neutral")
         v.hdr_tone_trc = "auto"
         v.target_peak = "auto"
         v.hdr_reference_white = "auto"

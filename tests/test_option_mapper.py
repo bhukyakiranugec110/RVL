@@ -396,6 +396,10 @@ def test_fullscreen_hud_and_effects_dialog_20band_ui() -> None:
             period_ms=10.0,
         ),
         sync_bluetooth_av_delay=lambda enable=None: (0.0, None),
+        driver_upscaler_name=lambda: "",
+        driver_upscale_status=lambda: "",
+        has_rtx=lambda: False,
+        is_hdr_video=lambda: False,
     )
     dlg = EffectsDialog(cfg, stub_mpv)  # type: ignore[arg-type]
     applied: list[bool] = []

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from rvl.config.profiles import QUALITY_PROFILES
-from rvl.config.settings import AppConfig
+from rvl.config.settings import HDR_GRADE_RANGES, AppConfig, hdr_grade_values
 from rvl.engine.audiophile import build_audiophile_filters, dsd_direct_wanted, is_audiophile_active
 from rvl.engine.dll_loader import get_resource_path
 
@@ -609,6 +609,60 @@ def is_4k_uhd_source(source_size: tuple[int, int] = (0, 0)) -> bool:
     return sw >= 3600 or sh >= 2000
 
 
+def plan_driver_upscale(
+    cfg: AppConfig,
+    vendor: str,
+    source_size: tuple[int, int] = (0, 0),
+    display_size: tuple[int, int] = (0, 0),
+) -> float:
+    """How much the graphics driver should enlarge the picture to fill the screen; 0 = leave it to RVL's scalers."""
+    v = cfg.video
+    sw, sh = source_size
+    dw, dh = display_size
+    if int(v.rotate) in (90, 270):
+        dw, dh = dh, dw
+    if not (v.driver_upscale and vendor) or v.unscaled or v.profile == "bit_perfect" or v.gpu_api == "vulkan":
+        return 0.0
+    if min(sw, sh, dw, dh) <= 0:
+        return 0.0
+    scale = min(dw / sw, dh / sh, 4.0)
+    return scale if scale >= 1.1 else 0.0
+
+
+def wants_rtx_video_hdr(cfg: AppConfig, vendor: str, windows_hdr_enabled: bool, is_hdr_content: bool) -> bool:
+    v = cfg.video
+    return bool(
+        v.rtx_video_hdr
+        and v.hdr_mode == "sdr_to_hdr"
+        and vendor == "nvidia"
+        and windows_hdr_enabled
+        and not is_hdr_content
+        and v.profile != "bit_perfect"
+        and v.gpu_api != "vulkan"
+    )
+
+
+def scale_crop_rect(rect: str, scale: float, source_size: tuple[int, int]) -> str:
+    """Move a crop measured on the file onto the picture the graphics driver already enlarged."""
+    m = re.fullmatch(r"(\d+)x(\d+)\+(\d+)\+(\d+)", rect or "")
+    if not m or scale <= 0.0:
+        return rect
+    w, h, x, y = (int(g) for g in m.groups())
+    max_w, max_h = int(source_size[0] * scale) & ~1, int(source_size[1] * scale) & ~1
+    # Round inwards, so a sliver of black bar never comes back at the edge.
+    nx, ny = math.ceil(x * scale), math.ceil(y * scale)
+    nw = min(math.floor((x + w) * scale), max_w) - nx
+    nh = min(math.floor((y + h) * scale), max_h) - ny
+    return f"{nw}x{nh}+{nx}+{ny}" if nw >= 2 and nh >= 2 else rect
+
+
+def hdr_grade_active(cfg: AppConfig, is_hdr_content: bool) -> bool:
+    v = cfg.video
+    return bool(
+        v.hdr_grade and is_hdr_content and v.profile != "bit_perfect" and any(abs(x) >= 0.005 for x in hdr_grade_values(v))
+    )
+
+
 def should_bypass_upscaling_shaders(
     source_size: tuple[int, int] = (0, 0),
     display_size: tuple[int, int] = (0, 0),
@@ -628,6 +682,7 @@ def resolve_shader_paths(
     display_size: tuple[int, int] = (0, 0),
     is_integrated_gpu: bool = False,
     display_caps: Any = None,
+    driver_upscaled: bool = False,
 ) -> list[str]:
     """Return ordered list of existing GLSL shader paths including GPU NR, Sharpen, Color, & HDR Boost hooks."""
     if cfg.video.profile == "bit_perfect":
@@ -635,10 +690,16 @@ def resolve_shader_paths(
 
     resolved: list[str] = []
     user_dir = Path(cfg.video.custom_shader_folder) if cfg.video.custom_shader_folder else None
-    bypass_upscalers = should_bypass_upscaling_shaders(source_size, display_size)
+    bypass_upscalers = driver_upscaled or should_bypass_upscaling_shaders(source_size, display_size)
     uhd_igpu_fast = bool(is_integrated_gpu) and is_4k_uhd_source(source_size)
     cin_ov = _cinema_shader_overrides(cfg, display_caps)
     eff_sharpen = float(cin_ov.get("sharpen", 0.0)) if (cin_ov and float(cfg.video.sharpen) < 0.005) else float(cfg.video.sharpen)
+
+    # 0. HDR grade runs first, at the film's own resolution
+    if hdr_grade_active(cfg, is_hdr_content) and shaders_dir is not None:
+        grade_shader = shaders_dir / "rvl_hdr_grade.glsl"
+        if grade_shader.is_file():
+            resolved.append(str(grade_shader))
 
     # 1. GPU Noise Reduction (nlmeans shader runs first on LUMA before scaling; bypassed on 4K iGPU)
     if (
@@ -699,11 +760,17 @@ def build_shader_opts(
     is_hdr_content: bool = False,
     colorspace_hint: str = "no",
     display_caps: Any = None,
+    hdr_source: tuple[bool, float] = (False, 1000.0),
 ) -> dict[str, str]:
     """Build `glsl-shader-opts` parameter map for rvl_nlmeans, rvl_sharpen, rvl_color, and rvl_hdr_boost."""
     if cfg.video.profile == "bit_perfect":
         return {}
     opts: dict[str, str] = {}
+    if hdr_grade_active(cfg, is_hdr_content):
+        for key, val in zip(HDR_GRADE_RANGES, hdr_grade_values(cfg.video)):
+            opts[f"hg_{key}"] = f"{val:.3f}"
+        opts["hg_hlg"] = "1" if hdr_source[0] else "0"
+        opts["hg_peak"] = f"{max(100.0, min(10000.0, hdr_source[1])):.0f}"
     cin_ov = _cinema_shader_overrides(cfg, display_caps)
     eff_sharpen = float(cin_ov.get("sharpen", 0.0)) if (cin_ov and float(cfg.video.sharpen) < 0.005) else float(cfg.video.sharpen)
     if cfg.video.noise_reduction != "off" and cfg.video.noise_reduction_mode == "gpu_shader":
@@ -1195,8 +1262,10 @@ def build_audio_visualization_filter(cfg: AppConfig, is_audio_only: bool) -> str
     return ""
 
 
-def build_video_filter_list(cfg: AppConfig) -> list[str]:
-    """Build verified mpv `vf` filter chain (hflip/vflip and CPU hqdn3d fallback)."""
+def build_video_filter_list(
+    cfg: AppConfig, driver_scale: float = 0.0, driver_vendor: str = "", rtx_hdr: bool = False
+) -> list[str]:
+    """Build verified mpv `vf` filter chain (flips, CPU hqdn3d, then the graphics driver's upscaler / RTX HDR)."""
     if cfg.video.profile == "bit_perfect":
         return []
     filters: list[str] = []
@@ -1208,6 +1277,13 @@ def build_video_filter_list(cfg: AppConfig) -> list[str]:
         params = NR_HQDN3D_PARAMS.get(cfg.video.noise_reduction)
         if params:
             filters.append(f"hqdn3d={params}")
+    vpp: list[str] = []
+    if driver_scale > 0.0:
+        vpp += [f"scale={driver_scale:.5f}", f"scaling-mode={driver_vendor}"]
+    if rtx_hdr:
+        vpp.append("nvidia-true-hdr=yes")
+    if vpp:
+        filters.append("d3d11vpp=" + ":".join(vpp))
     return filters
 
 
@@ -1381,8 +1457,15 @@ def build_mpv_options(
     windows_gain_db: float = 0.0,
     exclusive_blocked: bool = False,
     dsd_direct_ok: bool = False,
+    driver_vendor: str = "",
+    rtx_hdr_ok: bool = False,
+    hdr_source: tuple[bool, float] = (False, 1000.0),
 ) -> dict[str, Any]:
-    """Map AppConfig into a dictionary of verified live libmpv options."""
+    """Map AppConfig into a dictionary of verified live libmpv options.
+
+    *driver_vendor* is the driver upscaler that may be used ("nvidia" / "intel"), "" for none.
+    *hdr_source* is (is HLG, mastering peak in nits) of the playing HDR video.
+    """
     from rvl.engine.display_profiler import PANEL_TUNING_PRESETS
 
     is_bp_video = cfg.video.profile == "bit_perfect"
@@ -1403,6 +1486,10 @@ def build_mpv_options(
     # True PQ inverse tone-mapping only works when Windows HDR swapchain is active;
     # when Windows HDR is OFF, stay in SDR colorspace and apply simulated dynamic-range boost.
     sdr_to_hdr_pq = is_sdr_to_hdr and bool(windows_hdr_enabled)
+    driver_scale = 0.0 if is_audio_only else plan_driver_upscale(cfg, driver_vendor, source_size, display_size)
+    rtx_hdr = (not is_audio_only) and wants_rtx_video_hdr(
+        cfg, "nvidia" if rtx_hdr_ok else "", bool(windows_hdr_enabled), is_hdr_content
+    )
     if sdr_to_hdr_pq or v.hdr_mode == "passthrough":
         colorspace_hint = "yes"
     elif v.hdr_mode == "tonemap" or (is_sdr_to_hdr and not windows_hdr_enabled):
@@ -1417,6 +1504,8 @@ def build_mpv_options(
     elif v.noise_reduction != "off" and v.noise_reduction_mode == "hqdn3d_cpu":
         if eff_hwdec not in ("no", "auto-copy"):
             eff_hwdec = "auto-copy"
+    elif (v.hflip or v.vflip) and eff_hwdec != "no":
+        eff_hwdec = "auto-copy"  # mpv cannot mirror frames that stay in graphics memory
 
     # Speaker layout / downmix: never send 2ch HRTF/normalized downmix back out as a silent-center 5.1/7.1 stream
     out_mode = a.audio_output_mode if a.audio_output_mode in ("hrtf_51", "normalized_stereo", "passthrough") else "hrtf_51"
@@ -1533,6 +1622,8 @@ def build_mpv_options(
         eff_db_iter, eff_db_thr, eff_db_rng, eff_db_grain = int(v.deband_iterations), float(v.deband_threshold), float(v.deband_range), float(v.deband_grain)
     else:
         eff_dither = v.dither_algo if v.dither_algo in ("error-diffusion", "fruit", "ordered", "no") else "error-diffusion"
+        if is_integrated_gpu and eff_dither == "error-diffusion":
+            eff_dither = "fruit"  # error diffusion alone takes 13-22 ms a frame on built-in graphics at 1080p
         eff_scale = v.scale
         eff_cscale = v.cscale
         eff_dscale = v.dscale
@@ -1573,6 +1664,7 @@ def build_mpv_options(
         display_size=display_size,
         is_integrated_gpu=is_integrated_gpu,
         display_caps=display_caps,
+        driver_upscaled=driver_scale > 0.0,
     )
     has_rvl_sharpen = any(Path(s_path).name == "rvl_sharpen.glsl" for s_path in resolved_shaders)
     icc_file = v.icc_profile_path if (not is_bp and v.icc_profile_path and Path(v.icc_profile_path).is_file()) else ""
@@ -1592,7 +1684,7 @@ def build_mpv_options(
         "demuxer-max-back-bytes": "64MiB",
         "demuxer-readahead-secs": 20,
         # HDR & Color management
-        "inverse-tone-mapping": bool(sdr_to_hdr_pq),
+        "inverse-tone-mapping": bool(sdr_to_hdr_pq and not rtx_hdr),
         "target-colorspace-hint": True if sdr_to_hdr_pq else colorspace_hint,
         "tone-mapping": eff_tm,
         "tone-mapping-param": "default" if abs(v.tone_mapping_param) < 1e-4 else float(v.tone_mapping_param),
@@ -1623,6 +1715,7 @@ def build_mpv_options(
             is_hdr_content=is_hdr_content,
             colorspace_hint=colorspace_hint,
             display_caps=display_caps,
+            hdr_source=hdr_source,
         ),
         # Video enhancements
         "deband": eff_deband,
@@ -1645,10 +1738,12 @@ def build_mpv_options(
         # Geometry
         "video-unscaled": "yes" if (is_bp_video or v.unscaled) else "no",
         "video-aspect-override": "no" if v.aspect_override in ("", "auto") else v.aspect_override,
-        "video-crop": "" if is_bp_video else compute_video_crop_rect(v.crop or "", source_size, source_par, active_rect=active_rect),
+        "video-crop": "" if is_bp_video else scale_crop_rect(
+            compute_video_crop_rect(v.crop or "", source_size, source_par, active_rect=active_rect), driver_scale, source_size
+        ),
         "panscan": 0.0 if is_bp_video else max(0.0, min(1.0, float(getattr(v, "panscan", 0.0) or 0.0))),
         "video-rotate": int(v.rotate) if int(v.rotate) in (0, 90, 180, 270) else 0,
-        "vf": build_video_filter_list(cfg),
+        "vf": build_video_filter_list(cfg, driver_scale, driver_vendor, rtx_hdr),
         # Snapshots
         "screenshot-format": v.snapshot_format or "png",
         # Audio

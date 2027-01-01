@@ -46,7 +46,7 @@ class _FakeResponse:
 
 
 def test_version_comparison_and_parsing() -> None:
-    assert __version__ == "0.8.1"
+    assert __version__ == "0.9.0"
     assert parse_version_tuple("v0.6.12") == (0, 6, 12)
     assert parse_version_tuple("0.6.12-beta.1") == (0, 6, 12)
     assert is_newer_version("v0.6.12", "0.6.7") is True
@@ -173,8 +173,8 @@ def test_download_worker_verifies_sha256_and_handles_failures(tmp_path: Path) ->
 
     # 4. Respects cancel_event before reading body
     info_cancel = ReleaseInfo(
-        version="0.8.1",
-        tag_name="v0.8.1",
+        version="0.9.0",
+        tag_name="v0.9.0",
         html_url="https://example.test/rel",
         notes="",
         asset_name="RVL-Setup.exe",

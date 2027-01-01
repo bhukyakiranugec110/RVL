@@ -31,7 +31,7 @@ from rvl.engine.subtitle_utils import SubtitleSegment
 
 
 def test_ai_defaults_and_catalog_v061() -> None:
-    assert __version__ == "0.8.1"
+    assert __version__ == "0.9.0"
     cfg = AppConfig()
     assert cfg.ai.enabled is True
     assert cfg.ai.auto_load_generated_subs is True

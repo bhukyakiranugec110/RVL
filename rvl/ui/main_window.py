@@ -107,6 +107,7 @@ from rvl.ui.ios_video_overlays import (
     IosTopBar,
 )
 from rvl.ui.library_view import LibraryView
+from rvl.ui.frost import FROST_EVENTS, FrostGlass
 from rvl.ui.material import SOLID_BG, MaterialRoot, window_material
 from rvl.ui.music_lists import add_menu_item, clean_names
 from rvl.ui.music_mini_card import MusicMiniCard
@@ -296,6 +297,8 @@ class MainWindow(QMainWindow):
         # Ensure native HWND exists before creating libmpv & Win32 shell hooks
         self.video_surface.winId()
         self.mpv = MpvController(int(self.video_surface.winId()), self.config, self)
+        self.frost = FrostGlass(self)
+        self.media_stack.currentChanged.connect(lambda _i: self.frost.schedule())
         self._connect_mpv_signals()
         self._rebuild_shortcuts()
         self._apply_saved_playback_defaults()
@@ -463,7 +466,9 @@ class MainWindow(QMainWindow):
             self._effects_dialog.refresh_from_config()
 
     def _set_window_backdrop(self, backdrop: str) -> None:
-        clean = backdrop if backdrop in ("mica", "acrylic", "none") else "acrylic"
+        if backdrop == "none":
+            backdrop = "frost"  # the old Solid choice
+        clean = backdrop if backdrop in ("mica", "acrylic", "frost") else "acrylic"
         self.config.interface.win11_backdrop = clean
         self._apply_runtime_appearance(reapply_qss=True)
         self._sync_ui_from_config()
@@ -484,13 +489,14 @@ class MainWindow(QMainWindow):
         self._sync_window_material(eff_bd)
 
     def _sync_window_material(self, backdrop: str) -> None:
-        """Show Mica / Acrylic / solid behind the idle screen, library and playlist."""
+        """Show Mica / Acrylic / Frosted Glass / solid behind the idle screen, library and playlist."""
         mat = window_material()
         mat.configure(backdrop, self._current_video_tokens().effective_transparency)
         root = self.centralWidget()
         if isinstance(root, MaterialRoot):
             root.solid = QColor(SOLID_BG[mat.backdrop])
         self._repaint_window_material()
+        self.frost.sync()
 
     def _repaint_window_material(self) -> None:
         """Re-align the material with the screen. Skipped while video covers the window."""
@@ -524,9 +530,9 @@ class MainWindow(QMainWindow):
         self._explain_solid_panels()
 
     def _explain_solid_panels(self) -> None:
-        """Say why Mica/Acrylic look solid when Windows has transparency switched off, and offer both fixes."""
+        """Say why the glass looks solid when Windows has transparency switched off, and offer both fixes."""
         ic = self.config.interface
-        if ic.win11_backdrop == "none" or ic.reduce_transparency or os_prefers_transparency():
+        if ic.reduce_transparency or os_prefers_transparency():
             return
         box = QMessageBox(self)
         box.setWindowTitle("Glass is turned off in Windows")
@@ -1164,7 +1170,7 @@ class MainWindow(QMainWindow):
         m_backdrop = m_pers.addMenu("Window Backdrop")
         bd_grp = QActionGroup(self)
         self._backdrop_actions: dict[str, QAction] = {}
-        for bid, blabel in (("mica", "Mica"), ("acrylic", "Acrylic"), ("none", "Solid (No Backdrop)")):
+        for bid, blabel in (("mica", "Mica"), ("acrylic", "Acrylic"), ("frost", "Frosted Glass")):
             act = m_backdrop.addAction(blabel, lambda checked=False, b=bid: self._choose_window_backdrop(b))
             act.setCheckable(True)
             act.setChecked(self.config.interface.win11_backdrop == bid)
@@ -3267,6 +3273,8 @@ class MainWindow(QMainWindow):
         if self._is_closing or not self._ui_ready:
             return False
         et = event.type()
+        if et in FROST_EVENTS and watched.isWidgetType() and watched.isWindow():
+            self.frost.schedule()
         if et == QEvent.Type.Wheel and isinstance(watched, QComboBox):
             # Disable accidental scroll-wheel changes on closed dropdowns; click to pick cleanly.
             try:
@@ -4848,13 +4856,13 @@ class MainWindow(QMainWindow):
     def _toggle_hflip(self) -> None:
         self.config.video.hflip = not self.config.video.hflip
         self.act_hflip.setChecked(self.config.video.hflip)
-        self.mpv.sync_video_filters_fast()
+        self.mpv.apply_config(self.config)
         self._sub_save_timer.start()
 
     def _toggle_vflip(self) -> None:
         self.config.video.vflip = not self.config.video.vflip
         self.act_vflip.setChecked(self.config.video.vflip)
-        self.mpv.sync_video_filters_fast()
+        self.mpv.apply_config(self.config)
         self._sub_save_timer.start()
 
     def _set_deinterlace(self, mode: str) -> None:
