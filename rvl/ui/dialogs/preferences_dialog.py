@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from PySide6.QtCore import QRectF, Qt, QThreadPool
+from PySide6.QtCore import QRectF, QSize, Qt, QThreadPool
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -66,6 +66,7 @@ from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_win
 from rvl.storage.database import RvlDatabase
 from rvl.storage.sync_bundle import export_local_backup_zip, import_local_backup_zip, relocate_data_folder
 from rvl.ui.icons import parse_ui_color
+from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 from rvl.ui.tokens import (
     APP_STYLE_LABELS,
     APPEARANCE_PRESET_LABELS,
@@ -137,6 +138,7 @@ class PreferencesDialog(QDialog):
         self._build_playlist_privacy_tab()
         self._build_ai_tab()
         self._build_advanced_tab()
+        make_tabs_scrollable(self.tabs)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -237,6 +239,7 @@ class PreferencesDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        fit_to_screen(self, QSize(max(860, self.width()), max(730, self.height())))
         self.setWindowOpacity(1.0)
         self._sync_chrome()
 
@@ -910,6 +913,13 @@ class PreferencesDialog(QDialog):
         self.ai_dl_lbl.setText(msg)
         if not ok and msg != "Cancelled":
             QMessageBox.warning(self, "Model Download", msg)
+
+    def release(self) -> None:
+        """Delete this closed dialog, waiting for a running model download that still reports to it."""
+        if self._dl_worker is not None:
+            self._dl_worker.signals.finished.connect(self.deleteLater)
+        else:
+            self.deleteLater()
 
     def _cancel_model_download(self) -> None:
         if self._dl_worker is not None:

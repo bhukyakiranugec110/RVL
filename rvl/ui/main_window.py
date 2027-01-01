@@ -9,11 +9,12 @@ from pathlib import Path
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRunnable, QStandardPaths, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRunnable, QSize, QStandardPaths, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QCloseEvent,
+    QColor,
     QCursor,
     QDragEnterEvent,
     QDropEvent,
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QInputDialog,
     QKeySequenceEdit,
@@ -78,6 +80,7 @@ from rvl.engine.win32_shell import (
     apply_overlay_dwm_backdrop,
     apply_rounded_window_region,
     apply_win11_window_style,
+    set_caption_color,
     set_process_windows_session_volume,
     update_windows_jump_list,
 )
@@ -100,6 +103,7 @@ from rvl.ui.ios_video_overlays import (
     IosTopBar,
 )
 from rvl.ui.library_view import LibraryView
+from rvl.ui.material import SOLID_BG, MaterialRoot, window_material
 from rvl.ui.music_mini_card import MusicMiniCard
 from rvl.ui.pip_overlay import PipMiniControls
 from rvl.ui.playlist_panel import PlaylistPanel
@@ -112,10 +116,13 @@ from rvl.ui.tokens import (
     APPEARANCE_PRESET_LABELS,
     LiquidThemePalette,
     VideoStyleTokens,
+    os_prefers_transparency,
     resolve_video_style_tokens,
+    set_force_transparency,
 )
 from rvl.ui.touch_controller import TouchGestureController
 from rvl.ui.video_surface import IdleLogoView, VideoSurface
+from rvl.ui.window_fit import fit_to_screen, visible_window_rect
 
 
 MEDIA_FILE_FILTER = (
@@ -263,6 +270,9 @@ class MainWindow(QMainWindow):
         self._last_classification: ContentClassification | None = None
         self._sleep_timer_remaining_sec: int = 0
 
+        set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
+        self._seen_os_transparency: bool = os_prefers_transparency()
+        self._caption_rgb: tuple[int, int, int] | None = None
         self.setWindowTitle(__app_name__)
         self.setAcceptDrops(True)
         ico = get_resource_path("assets", "icons", "rvl.ico")
@@ -464,18 +474,93 @@ class MainWindow(QMainWindow):
             else getattr(self.config.interface, "win11_backdrop", "acrylic")
         )
         apply_win11_window_style(int(self.winId()), dark, eff_bd)
+        self._caption_rgb = None
+        self._sync_window_material(eff_bd)
+
+    def _sync_window_material(self, backdrop: str) -> None:
+        """Show Mica / Acrylic / solid behind the idle screen, library and playlist."""
+        mat = window_material()
+        mat.configure(backdrop, self._current_video_tokens().effective_transparency)
+        root = self.centralWidget()
+        if isinstance(root, MaterialRoot):
+            root.solid = QColor(SOLID_BG[mat.backdrop])
+        self._repaint_window_material()
+
+    def _repaint_window_material(self) -> None:
+        """Re-align the material with the screen. Skipped while video covers the window."""
+        root = self.centralWidget()
+        if root is None or (self.media_stack.currentWidget() is self.video_surface and not self.playlist_panel.isVisible()):
+            return
+        root.update()
+        self._sync_caption_color()
+
+    def _sync_caption_color(self) -> None:
+        if self._is_pip or self._is_fullscreen:
+            return
+        mat = window_material()
+        c = mat.caption_color(self, SOLID_BG[mat.backdrop])
+        rgb = (c.red(), c.green(), c.blue())
+        if rgb != self._caption_rgb:
+            self._caption_rgb = rgb
+            set_caption_color(int(self.winId()), *rgb)
+
+    def _refresh_system_appearance(self) -> None:
+        """Follow a wallpaper or Windows 'Transparency effects' change made while RVL was in the background."""
+        seen = os_prefers_transparency()
+        if seen != self._seen_os_transparency:
+            self._seen_os_transparency = seen
+            self._apply_runtime_appearance(reapply_qss=True)
+        if window_material().refresh_wallpaper():
+            self._repaint_window_material()
+
+    def _choose_window_backdrop(self, backdrop: str) -> None:
+        self._set_window_backdrop(backdrop)
+        self._explain_solid_panels()
+
+    def _explain_solid_panels(self) -> None:
+        """Say why Mica/Acrylic look solid when Windows has transparency switched off, and offer both fixes."""
+        ic = self.config.interface
+        if ic.win11_backdrop == "none" or ic.reduce_transparency or os_prefers_transparency():
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Glass is turned off in Windows")
+        box.setText(
+            "Windows 'Transparency effects' is off on this PC (battery saver can also turn it off), "
+            "so RVL shows solid panels."
+        )
+        keep = box.addButton("Use Glass in RVL Anyway", QMessageBox.ButtonRole.AcceptRole)
+        opn = box.addButton("Open Windows Settings", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Keep Solid", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        box.deleteLater()
+        if clicked is keep:
+            self._set_force_transparency(True)
+        elif clicked is opn:
+            QDesktopServices.openUrl(QUrl("ms-settings:colors"))
+
+    def _set_force_transparency(self, on: bool) -> None:
+        self.config.interface.force_transparency = bool(on)
+        self._apply_runtime_appearance(reapply_qss=True)
+        self._seen_os_transparency = os_prefers_transparency()
+        self._sync_ui_from_config()
+        self.store.save(self.config)
 
     def _restore_geometry(self) -> None:
         ic = self.config.interface
-        self.resize(max(760, ic.window_width), max(480, ic.window_height))
-        if ic.remember_window and ic.window_x >= 0 and ic.window_y >= 0:
-            self.move(ic.window_x, ic.window_y)
+        size = QSize(max(760, ic.window_width), max(480, ic.window_height))
+        saved = ic.remember_window and (ic.window_x, ic.window_y) != (-1, -1)  # -1,-1 = never saved
+        screens = [s.availableGeometry() for s in QGuiApplication.screens()]
+        rect = visible_window_rect(QPoint(ic.window_x, ic.window_y) if saved else None, size, screens)
+        if rect is None:
+            self.resize(size)
+        else:
+            self.setGeometry(rect)
         if ic.remember_window and ic.window_maximized:
             self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 
     def _build_ui(self, initial_pm) -> None:
-        central = QWidget()
-        central.setObjectName("MainRoot")
+        central = MaterialRoot()
         self.setCentralWidget(central)
         main_layout = QVBoxLayout(central)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -930,7 +1015,8 @@ class MainWindow(QMainWindow):
         self.act_minimal.setCheckable(True)
         self.act_theatre_mode = m_view.addAction("Theatre Mode (Cinema Immersion)", self.toggle_theatre_mode)
         self.act_theatre_mode.setCheckable(True)
-        self.act_start_fullscreen = m_view.addAction("Start in Fullscreen", self._toggle_start_fullscreen)
+        self.act_start_fullscreen = m_view.addAction("Start in Fullscreen")
+        self.act_start_fullscreen.triggered.connect(self._toggle_start_fullscreen)
         self.act_start_fullscreen.setCheckable(True)
         self.act_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
 
@@ -940,9 +1026,8 @@ class MainWindow(QMainWindow):
         m_defaults.aboutToShow.connect(self._sync_defaults_menu_checks)
         m_defaults.addAction("Save ALL Current Settings as Startup Default", lambda: self._save_default_section("all"))
         m_defaults.addAction("Load Saved Startup Defaults Now", lambda: self._load_default_section("all"))
-        self.act_auto_load_defaults = m_defaults.addAction(
-            "Auto-Load Saved Defaults on Every Startup", self._toggle_auto_load_defaults
-        )
+        self.act_auto_load_defaults = m_defaults.addAction("Auto-Load Saved Defaults on Every Startup")
+        self.act_auto_load_defaults.triggered.connect(self._toggle_auto_load_defaults)
         self.act_auto_load_defaults.setCheckable(True)
         self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
         m_defaults.addSeparator()
@@ -992,7 +1077,8 @@ class MainWindow(QMainWindow):
         a_su = m_def_ui.addAction("Save Current Style / Backdrop / Window Layout as Default", lambda: self._save_default_section("interface"))
         a_su.setCheckable(True)
         self._def_save_actions["interface"] = a_su
-        self.act_def_start_fullscreen = m_def_ui.addAction("Start in Fullscreen", self._toggle_start_fullscreen)
+        self.act_def_start_fullscreen = m_def_ui.addAction("Start in Fullscreen")
+        self.act_def_start_fullscreen.triggered.connect(self._toggle_start_fullscreen)
         self.act_def_start_fullscreen.setCheckable(True)
         self.act_def_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
         m_def_ui.addAction("Load Saved Appearance Defaults Now", lambda: self._load_default_section("interface"))
@@ -1048,11 +1134,16 @@ class MainWindow(QMainWindow):
         bd_grp = QActionGroup(self)
         self._backdrop_actions: dict[str, QAction] = {}
         for bid, blabel in (("mica", "Mica"), ("acrylic", "Acrylic"), ("none", "Solid (No Backdrop)")):
-            act = m_backdrop.addAction(blabel, lambda checked=False, b=bid: self._set_window_backdrop(b))
+            act = m_backdrop.addAction(blabel, lambda checked=False, b=bid: self._choose_window_backdrop(b))
             act.setCheckable(True)
             act.setChecked(self.config.interface.win11_backdrop == bid)
             bd_grp.addAction(act)
             self._backdrop_actions[bid] = act
+        m_backdrop.addSeparator()
+        self.act_force_glass = m_backdrop.addAction("Use Glass Even If Windows Transparency Is Off")
+        self.act_force_glass.setCheckable(True)
+        self.act_force_glass.setChecked(bool(getattr(self.config.interface, "force_transparency", False)))
+        self.act_force_glass.triggered.connect(self._set_force_transparency)
         m_pers.addSeparator()
         self.act_pers_reduce_transp = m_pers.addAction("Reduce Transparency (Solid Panels)", self._toggle_reduce_transparency)
         self.act_pers_reduce_transp.setCheckable(True)
@@ -1326,6 +1417,8 @@ class MainWindow(QMainWindow):
         self._sync_defaults_menu_checks()
         for bid, act in getattr(self, "_backdrop_actions", {}).items():
             act.setChecked(self.config.interface.win11_backdrop == bid)
+        if hasattr(self, "act_force_glass"):
+            self.act_force_glass.setChecked(bool(getattr(self.config.interface, "force_transparency", False)))
         self._update_repeat_button()
         self._refresh_telemetry_ui()
 
@@ -1449,6 +1542,7 @@ class MainWindow(QMainWindow):
                 self._enqueue_paths_next(dlg.selected_paths)
             else:
                 self.open_external_targets(dlg.selected_paths, replace=self._idle and not self.playlist.items)
+        dlg.deleteLater()
 
     def _play_from_library(self, path: str, resume_pos: float) -> None:
         self._resume_seek_timer.stop()
@@ -1507,8 +1601,10 @@ class MainWindow(QMainWindow):
         from rvl.ui.dialogs.disc_dialog import OpenDiscDialog
 
         dlg = OpenDiscDialog(self)
-        if dlg.exec() == OpenDiscDialog.DialogCode.Accepted:
-            dtype, dev = dlg.selection()
+        accepted = dlg.exec() == OpenDiscDialog.DialogCode.Accepted
+        dtype, dev = dlg.selection()
+        dlg.deleteLater()
+        if accepted:
             if not dev:
                 return
             if dtype == "auto":
@@ -2868,8 +2964,15 @@ class MainWindow(QMainWindow):
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         )
+        # The library page's minimum width would otherwise force the mini player to ~860 px, past the screen edge.
+        self.setMinimumSize(240, 135)
         saved_pip = self.config.interface.pip_geometry
-        if len(saved_pip) == 4:
+        # Ignore a spot on an unplugged monitor, and the ~860 px wide size that older versions saved.
+        if (
+            len(saved_pip) == 4
+            and saved_pip[2] <= 640
+            and any(s.availableGeometry().contains(QRect(*saved_pip)) for s in QGuiApplication.screens())
+        ):
             self.setGeometry(saved_pip[0], saved_pip[1], saved_pip[2], saved_pip[3])
         else:
             self._snap_pip_corner("bottom_right")
@@ -2886,6 +2989,7 @@ class MainWindow(QMainWindow):
         self.pip_controls.hide()
         self.setWindowOpacity(1.0)
         self.setWindowFlags(Qt.WindowType.Window)
+        self.setMinimumSize(0, 0)
         if not self._minimal_mode:
             self._set_menubar_visible(True)
             self._sync_floating_control_bar_visibility()
@@ -2948,6 +3052,8 @@ class MainWindow(QMainWindow):
         super().moveEvent(event)
         if self._is_closing or not self._ui_ready:
             return
+        if window_material().active:
+            self._repaint_window_material()
         self._reposition_floating_overlays()
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -3006,6 +3112,7 @@ class MainWindow(QMainWindow):
         elif event.type() == QEvent.Type.ActivationChange:
             if self.isActiveWindow() and self.isVisible() and not self.isMinimized() and not self._is_pip:
                 self._sync_floating_control_bar_visibility()
+                self._refresh_system_appearance()
 
     def eventFilter(self, watched, event: QEvent) -> bool:
         if self._is_closing or not self._ui_ready:
@@ -3027,6 +3134,8 @@ class MainWindow(QMainWindow):
                 watched.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
                 watched.setAutoFillBackground(True)
                 watched.setStyleSheet("QComboBoxPrivateContainer { background-color: #181B24; border: 1px solid rgba(255, 255, 255, 36); }")
+        elif et == QEvent.Type.Show and isinstance(watched, QDialog):
+            fit_to_screen(watched)
         elif isinstance(watched, QMenu):
             if et == QEvent.Type.Polish:
                 prepare_translucent_menu(watched)
@@ -3233,8 +3342,9 @@ class MainWindow(QMainWindow):
                 act.setChecked(sid == clean)
         if clean == "windows":
             self.video_surface.unsetCursor()
-        self._apply_runtime_appearance(reapply_qss=True)
         # Re-present Effects dialog live in the newly selected style without interrupting playback
+        # (the old one is dropped before restyling, so it is not restyled just to be thrown away)
+        was_vis = False
         if self._effects_dialog is not None:
             was_vis = self._effects_dialog.isVisible()
             old_dlg = self._effects_dialog
@@ -3247,8 +3357,9 @@ class MainWindow(QMainWindow):
                 old_dlg.deleteLater()
             except RuntimeError:
                 pass
-            if was_vis:
-                self.open_effects_dialog(0)
+        self._apply_runtime_appearance(reapply_qss=True)
+        if was_vis:
+            self.open_effects_dialog(0)
         if clean == "windows":
             self._check_hdr_banner()
             if self._is_fullscreen:
@@ -3539,6 +3650,7 @@ class MainWindow(QMainWindow):
 
     def _apply_runtime_appearance(self, *, reapply_qss: bool = True) -> None:
         ic = self.config.interface
+        set_force_transparency(bool(getattr(ic, "force_transparency", False)))
         # Dark-only: the retired Frost light palette falls back to Auto.
         if getattr(ic, "appearance_preset", "auto") == "frost":
             ic.appearance_preset = "auto"
@@ -3550,20 +3662,41 @@ class MainWindow(QMainWindow):
         if reapply_qss:
             app = QApplication.instance()
             if isinstance(app, QApplication):
-                apply_theme(
-                    app,
-                    ic.theme,
-                    ic.win11_backdrop,
-                    ic.touch_mode,
-                    app_style=getattr(ic, "app_style", "windows"),
-                    appearance_preset=getattr(ic, "appearance_preset", "auto"),
-                    reduce_transparency=bool(getattr(ic, "reduce_transparency", False)),
-                    reduce_motion=bool(getattr(ic, "reduce_motion", False)),
-                    album_blobs=list(pal.blobs),
-                    album_accent=pal.accent,
-                )
+                self._drop_hidden_quick_effects()
+                # Restyling sends several events per widget; running them all through our Python
+                # filter only slows the switch down.
+                app.removeEventFilter(self)
+                try:
+                    self._reapply_theme(app, ic, pal)
+                finally:
+                    app.installEventFilter(self)
         self._apply_win11_chrome()
         self._sync_app_style(apply_qss=False)
+
+    def _drop_hidden_quick_effects(self) -> None:
+        """Free the closed Quick Effects panel (rebuilt from config when opened) so it is not restyled."""
+        if self._quick_effects is not None and self._quick_effects.isVisible():
+            return
+        for dlg in (self._quick_effects, self._quick_eq_backing):
+            if dlg is not None:
+                dlg.deleteLater()
+        self._quick_effects = None
+        self._quick_eq_backing = None
+
+    @staticmethod
+    def _reapply_theme(app: QApplication, ic, pal) -> None:
+        apply_theme(
+            app,
+            ic.theme,
+            ic.win11_backdrop,
+            ic.touch_mode,
+            app_style=getattr(ic, "app_style", "windows"),
+            appearance_preset=getattr(ic, "appearance_preset", "auto"),
+            reduce_transparency=bool(getattr(ic, "reduce_transparency", False)),
+            reduce_motion=bool(getattr(ic, "reduce_motion", False)),
+            album_blobs=list(pal.blobs),
+            album_accent=pal.accent,
+        )
 
     # --- Defaults Menu & Startup Default Player ---
 
@@ -3735,7 +3868,9 @@ class MainWindow(QMainWindow):
 
         dlg = DefaultPlayerDialog(self, show_dont_ask=from_startup)
         res = dlg.exec()
-        if dlg.dont_ask_again():
+        dont_ask = dlg.dont_ask_again()
+        dlg.deleteLater()
+        if dont_ask:
             self.config.interface.ask_default_player = False
             self._sync_ui_from_config()
             self.store.save(self.config)
@@ -4071,6 +4206,7 @@ class MainWindow(QMainWindow):
         dlg = CommandPaletteDialog(entries, self)
         dlg.command_selected.connect(self._on_palette_command)
         dlg.exec()
+        dlg.deleteLater()
 
     def _on_palette_command(self, act_id: str, payload: object) -> None:
         if act_id == "play_index" and isinstance(payload, int):
@@ -4309,6 +4445,7 @@ class MainWindow(QMainWindow):
             self.config.video.enabled_crops = dlg.selected_ratios()
             self.store.save(self.config)
             self._populate_crop_menu()
+        dlg.deleteLater()
 
     def _set_crop(self, crop: str) -> None:
         # Picking any ratio or None always resets panscan to 0.0 so Fill Screen never hides the crop.
@@ -4603,6 +4740,7 @@ class MainWindow(QMainWindow):
             secs = dlg.target_seconds()
             if secs is not None:
                 self.mpv.seek_absolute(secs)
+        dlg.deleteLater()
 
     def open_media_info_dialog(self) -> None:
         from rvl.ui.dialogs.media_info_dialog import MediaInfoDialog
@@ -4610,6 +4748,7 @@ class MainWindow(QMainWindow):
         snap = self.mpv.get_media_snapshot()
         dlg = MediaInfoDialog(snap, self)
         dlg.exec()
+        dlg.deleteLater()
 
     def open_effects_dialog(self, tab_index: int = 0) -> None:
         want_ios = self._is_ios_video_style()
@@ -4749,20 +4888,27 @@ class MainWindow(QMainWindow):
         from rvl.ui.dialogs.preferences_dialog import PreferencesDialog
 
         prev_style = getattr(self.config.interface, "app_style", "windows")
+        prev_backdrop = self.config.interface.win11_backdrop
         dlg = PreferencesDialog(self.config, self.store, self.db, self.mpv, self, tokens=self._current_video_tokens())
         if initial_tab is not None and 0 <= initial_tab < dlg.tabs.count():
             dlg.tabs.setCurrentIndex(initial_tab)
-        if dlg.exec() == PreferencesDialog.DialogCode.Accepted:
+        accepted = dlg.exec() == PreferencesDialog.DialogCode.Accepted
+        # Free the ~640 widgets now: leftovers were restyled on every theme change and froze the app.
+        dlg.release()
+        if accepted:
             new_style = getattr(self.config.interface, "app_style", "windows")
             self._on_live_config_updated()
             self._rebuild_shortcuts()
-            self._apply_runtime_appearance(reapply_qss=True)
             if new_style != prev_style:
                 self._set_app_style(new_style)
+            else:
+                self._apply_runtime_appearance(reapply_qss=True)
             self.touch_ctrl_audio.set_enabled(self.config.interface.touch_mode)
             self.video_surface.set_touch_mode(self.config.interface.touch_mode)
             self.store.save(self.config)
             self.library_view.refresh_cards()
+            if self.config.interface.win11_backdrop != prev_backdrop:
+                self._explain_solid_panels()
 
     def _on_live_config_updated(self) -> None:
         auto_on = bool(self.config.audio.content_auto_mode)
@@ -4787,6 +4933,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.exec()
+        dlg.deleteLater()
 
     def open_update_dialog(self, initial_info: Any = None) -> None:
         from rvl.ui.dialogs.update_dialog import UpdateDialog

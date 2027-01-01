@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from rvl.engine.win32_display import is_windows_dark_theme
+from rvl.ui.material import SOLID_BG
 from rvl.ui.tokens import (
     LiquidThemePalette,
     VideoStyleTokens,
@@ -63,11 +64,14 @@ def apply_theme(
         accent = pal_tokens.accent
         accent2 = pal_tokens.accent_secondary
 
+    # Each of setStyle / setPalette / setStyleSheet restyles every widget in the app, so only touch what changed.
     styles = QStyleFactory.keys()
-    if "windows11" in styles and win11_backdrop != "none":
-        app.setStyle("windows11")
-    else:
-        app.setStyle("Fusion")
+    want_style = "windows11" if ("windows11" in styles and win11_backdrop != "none") else "Fusion"
+    if app.property("_rvl_base_style") != want_style:
+        if app.styleSheet():
+            app.setStyleSheet("")  # the new sheet below restyles once, instead of the old sheet restyling first
+        app.setStyle(want_style)
+        app.setProperty("_rvl_base_style", want_style)
 
     pal = QPalette()
     if dark:
@@ -94,7 +98,8 @@ def apply_theme(
         pal.setColor(QPalette.ColorRole.ButtonText, QColor("#111827"))
         pal.setColor(QPalette.ColorRole.Highlight, QColor(accent))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
-    app.setPalette(pal)
+    if app.palette() != pal:
+        app.setPalette(pal)
 
     pad = "8px 16px" if touch_mode else "5px 12px"
     min_h = "min-height: 32px;" if touch_mode else ""
@@ -103,7 +108,7 @@ def apply_theme(
 
     if dark:
         bd = str(win11_backdrop or "acrylic").strip().lower()
-        win_bg = "#141620" if (not vtok.effective_transparency or bd == "none") else ("#06070B" if bd == "acrylic" else "#0D1018")
+        win_bg = SOLID_BG.get(bd, SOLID_BG["acrylic"]) if vtok.effective_transparency else SOLID_BG["none"]
         panel_bg = vtok.section_bg
         dim_bg = vtok.menu_bg
         input_bg = vtok.input_bg
@@ -290,5 +295,6 @@ def apply_theme(
         QLabel#BannerWarn {{ background-color: #FEF3C7; color: #92400E; border: 1px solid #F59E0B; border-radius: 12px; padding: 7px 12px; }}
         QLabel#BannerInfo {{ background-color: #E0F2FE; color: #075985; border: 1px solid #0284C7; border-radius: 12px; padding: 7px 12px; }}
         """
-    app.setStyleSheet(qss)
+    if app.styleSheet() != qss:
+        app.setStyleSheet(qss)
     return dark

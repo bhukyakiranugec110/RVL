@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import ctypes
 from ctypes import wintypes
+import re
 import struct
 import sys
 import threading
@@ -203,8 +204,34 @@ def enumerate_gpu_adapters() -> list[GpuAdapterInfo]:
     return adapters
 
 
+# Discrete cards among names that otherwise look integrated: Arc A/B-series boards and Iris Xe MAX.
+_INTEL_DISCRETE_RE = re.compile(r"\barc(\s+pro)?\s+[ab]\d{2,3}\w?\b|\bxe max\b")
+# AMD processor graphics: "Radeon Graphics", "Radeon Vega 8 Graphics", "Radeon R7 Graphics", "Radeon 780M".
+_AMD_INTEGRATED_RE = re.compile(r"\bradeon (rx )?(vega \d{1,2} |r\d )?graphics\b|\bradeon (rx )?vega (3|6|7|8|9|1[01])\b|\bradeon \d{3}m\b")
+
+
+def is_integrated_adapter(ad: GpuAdapterInfo) -> bool:
+    """Tell processor graphics from a graphics card by name.
+
+    Memory size alone misleads: laptops reserve 2-4 GB for AMD processor graphics.
+    """
+    name = re.sub(r"\((r|tm|c)\)|[\u00ae\u2122]", "", ad.description.lower())
+    name = re.sub(r"\s+", " ", name).strip()
+    if "intel" in name or "iris" in name or "uhd graphics" in name:
+        return _INTEL_DISCRETE_RE.search(name) is None
+    if "adreno" in name or "qualcomm" in name or "snapdragon" in name:
+        return True
+    if "radeon" in name:
+        return _AMD_INTEGRATED_RE.search(name) is not None or ad.vram_mb <= 1024
+    return False
+
+
 def is_integrated_gpu_active(preferred_adapter: str = "") -> bool:
-    """Return True when the active D3D11 GPU is an integrated iGPU (e.g., Intel Iris Xe / UHD)."""
+    """Return True when the GPU that draws the video is integrated (e.g., Intel Iris Xe / UHD).
+
+    That is the adapter chosen in Preferences, else DXGI adapter 0, which is what libmpv uses by default.
+    On Intel + NVIDIA laptops the NVIDIA card being present does not mean it does the drawing.
+    """
     hw = [a for a in enumerate_gpu_adapters() if not a.is_software]
     if not hw:
         return False
@@ -215,16 +242,7 @@ def is_integrated_gpu_active(preferred_adapter: str = "") -> bool:
             if a.description.strip().lower() == pref_low or pref_low in a.description.strip().lower():
                 target = a
                 break
-    candidates = [target] if target is not None else hw
-    if target is None and any(a.vram_mb >= 2048 and "intel" not in a.description.lower() for a in hw):
-        return False
-    for a in candidates:
-        desc_low = a.description.lower()
-        if a.vram_mb <= 1024 and ("intel" in desc_low or "iris" in desc_low or "uhd" in desc_low or "radeon" in desc_low):
-            return True
-        if ("iris" in desc_low or "uhd graphics" in desc_low or "hd graphics" in desc_low) and "arc" not in desc_low:
-            return True
-    return False
+    return is_integrated_adapter(target or min(hw, key=lambda a: a.index))
 
 
 def set_windows_gpu_preference(exe_path: str, preference: int) -> bool:

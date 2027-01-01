@@ -367,6 +367,17 @@ VK_MEDIA_STOP = 0xB2
 VK_MEDIA_PLAY_PAUSE = 0xB3
 
 
+def set_caption_color(hwnd: int, r: int, g: int, b: int) -> bool:
+    """Tint the title bar (Windows 11). Windows 10 refuses the attribute and keeps its dark title bar."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        col = ctypes.c_uint32((int(b) << 16) | (int(g) << 8) | int(r))  # DWMWA_CAPTION_COLOR, 0x00BBGGRR
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), 35, ctypes.byref(col), 4) == 0
+    except Exception:
+        return False
+
+
 def apply_win11_window_style(hwnd: int, dark: bool, backdrop: str = "acrylic") -> None:
     """Apply Windows 11 immersive dark titlebar, rounded corners, and Mica/Acrylic backdrop."""
     if sys.platform != "win32" or not hwnd:

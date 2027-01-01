@@ -30,6 +30,7 @@ from rvl.ui.dialogs.effects_dialog import EffectsDialog
 from rvl.ui.icons import line_icon
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
+from rvl.ui.window_fit import fit_to_screen
 
 
 class _IosToggleSwitch(QPushButton):
@@ -185,11 +186,11 @@ class IosEffectsSheet(QDialog):
         self.setWindowTitle("Effects & Filters")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(1080, 620)
+        self.resize(1230, 620)  # wide enough for all 20 EQ bands; fit_to_screen() shrinks it on small screens
         self.setMaximumHeight(680)
 
         # Reuse real live Audio EQ, Track Sync, Subtitle Style widgets from EffectsDialog (no duplicated DSP code!)
-        self._backing_dlg = EffectsDialog(config, mpv_ctrl, None)
+        self._backing_dlg = EffectsDialog(config, mpv_ctrl, None, scroll_pages=False)
         self._backing_dlg.config_applied.connect(self.config_applied.emit)
 
         outer = QVBoxLayout(self)
@@ -826,6 +827,7 @@ class IosEffectsSheet(QDialog):
     def showEvent(self, event) -> None:
         if not self._centered_once:
             self._centered_once = True
+            fit_to_screen(self)
             self._center_over_parent()
         super().showEvent(event)
         apply_owned_overlay_chrome(self, self.parentWidget(), tokens=self._tokens, mode=self._tokens.dwm_dialog_mode, corner="none")

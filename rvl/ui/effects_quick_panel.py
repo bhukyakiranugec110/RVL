@@ -316,11 +316,14 @@ class EffectsQuickPanel(QWidget):
     def _apply_eq_preset(self) -> None:
         if self._loading:
             return
+        # Read the choice first: asking for the backend refreshes its presets (and may refresh ours).
+        want = tuple(self.cmb_eq.currentData() or ())
         backing = self._eq_backend() if self._eq_backend else None
-        if backing is None:
+        if backing is None or not want:
             return
         src = backing.cmb_eq_preset
-        idx = src.findData(self.cmb_eq.currentData())
+        # findData() compares Python tuples by identity, so match (kind, name) by value.
+        idx = next((i for i in range(src.count()) if tuple(src.itemData(i) or ()) == want), -1)
         if idx < 0:
             return
         src.setCurrentIndex(idx)

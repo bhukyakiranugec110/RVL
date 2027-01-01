@@ -26,7 +26,7 @@ from rvl.ui.main_window import MainWindow
 
 
 def test_version_and_defaults_section_roundtrip(tmp_path: Path) -> None:
-    assert __version__ == "0.6.12"
+    assert __version__ == "0.6.13"
     store = ConfigStore(base_dir=tmp_path / "cfg")
     cfg = AppConfig()
     cfg.video.hdr_mode = "tonemap"

@@ -666,6 +666,7 @@ class InterfaceConfig:
     app_style: str = "windows"  # windows | ios
     appearance_preset: str = "auto"  # auto | aurora | lagoon | sunset_vice
     reduce_transparency: bool = False
+    force_transparency: bool = False  # keep glass while Windows 'Transparency effects' is off
     reduce_motion: bool = False
     apply_startup_defaults: bool = True
     ask_default_player: bool = False

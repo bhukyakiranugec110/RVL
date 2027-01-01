@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -71,6 +71,7 @@ from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.icons import parse_ui_color
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
+from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
 class EffectsDialog(QDialog):
@@ -79,7 +80,14 @@ class EffectsDialog(QDialog):
     config_applied = Signal()
     compact_requested = Signal()
 
-    def __init__(self, config: AppConfig, mpv_ctrl: MpvController, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        mpv_ctrl: MpvController,
+        parent: QWidget | None = None,
+        *,
+        scroll_pages: bool = True,
+    ) -> None:
         super().__init__(parent)
         # Frameless see-through panel with our own title bar (DWM glass would render the video black).
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
@@ -131,6 +139,10 @@ class EffectsDialog(QDialog):
         self._build_audio_tab()
         self._build_sync_tab()
         self._build_subtitle_style_tab()
+        if scroll_pages:  # the iOS sheet borrows these pages and scrolls them itself
+            make_tabs_scrollable(self.audio_subtabs)  # each audio page on its own, so the EQ keeps its size
+            make_tabs_scrollable(self.tabs)
+        self._opened_once = False
 
         btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         btn_box.rejected.connect(self.close)
@@ -287,6 +299,9 @@ class EffectsDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        # First open: tall enough to show everything where the screen allows it, scrolling where it does not.
+        fit_to_screen(self, None if self._opened_once else QSize(1020, 960))
+        self._opened_once = True
         self.setWindowOpacity(1.0)
         self._sync_chrome()
 
@@ -1933,7 +1948,7 @@ class EffectsDialog(QDialog):
         apply_panel_profile_to_config(self.config, res)
         if hasattr(self.mpv_ctrl, "refresh_display_telemetry"):
             self.mpv_ctrl.refresh_display_telemetry()
-        self._load_from_config()
+        self.refresh_from_config()
         self.lbl_panel_scan_status.setText(
             f"{res.message} Applied: {res.panel_class} · {res.peak_nits} nits · {res.tone_mapping} · {res.target_trc} · {res.refresh_hz:.0f} Hz."
         )

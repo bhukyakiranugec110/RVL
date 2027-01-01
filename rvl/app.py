@@ -14,6 +14,7 @@ from rvl.config.settings import ConfigStore
 from rvl.engine.dll_loader import prepare_mpv_environment
 from rvl.storage.database import RvlDatabase, migrate_legacy_database
 from rvl.ui.themes import apply_theme
+from rvl.ui.tokens import set_force_transparency
 
 IPC_SERVER_NAME = "RVL_SingleInstance_v1"
 _OPEN_WINDOWS: list = []
@@ -50,6 +51,7 @@ def run_app(argv: list[str] | None = None) -> int:
     if config.interface.single_instance_mode == "reuse" and try_forward_to_running_instance(args):
         return 0
 
+    set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
     apply_theme(
         app,
         config.interface.theme,

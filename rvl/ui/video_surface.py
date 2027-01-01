@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from rvl.engine.dll_loader import get_resource_path
+from rvl.ui.material import window_material
 from rvl.ui.tokens import ui_font
 
 
@@ -68,12 +69,15 @@ class IdleLogoView(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         w, h = float(self.width()), float(self.height())
-        painter.fillRect(self.rect(), QColor(self._base_hex))
+        glass = window_material().paint(painter, self)
+        if not glass:
+            painter.fillRect(self.rect(), QColor(self._base_hex))
+        aura = 0.45 if glass else 1.0  # softer glow over Mica/Acrylic so the material stays visible
 
         # Subtle Liquid Glass drifting ambient aura behind centered RVL badge
         g1 = QRadialGradient(w * 0.36, h * 0.38, max(w, h) * 0.48)
         c1 = QColor(self._glow_accent)
-        c1.setAlpha(46 if self._light_mode else 58)
+        c1.setAlpha(int((46 if self._light_mode else 58) * aura))
         c1e = QColor(self._glow_accent)
         c1e.setAlpha(0)
         g1.setColorAt(0.0, c1)
@@ -82,7 +86,7 @@ class IdleLogoView(QWidget):
 
         g2 = QRadialGradient(w * 0.68, h * 0.64, max(w, h) * 0.46)
         c2 = QColor(self._glow_secondary)
-        c2.setAlpha(42 if self._light_mode else 52)
+        c2.setAlpha(int((42 if self._light_mode else 52) * aura))
         c2e = QColor(self._glow_secondary)
         c2e.setAlpha(0)
         g2.setColorAt(0.0, c2)

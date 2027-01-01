@@ -211,7 +211,21 @@ def os_prefers_reduced_motion() -> bool:
     return res
 
 
+_force_transparency: bool = False
+
+
+def set_force_transparency(on: bool) -> None:
+    """User choice: keep RVL's glass even while Windows 'Transparency effects' is off."""
+    global _force_transparency
+    _force_transparency = bool(on)
+
+
 def os_prefers_transparency() -> bool:
+    """True when RVL may draw glass: Windows allows transparency, or the user asked for it anyway."""
+    return _force_transparency or windows_transparency_enabled()
+
+
+def windows_transparency_enabled() -> bool:
     """Query Windows 'Transparency effects' setting (5s TTL cache); defaults True if unavailable."""
     global _os_transparency_cache
     if sys.platform != "win32":

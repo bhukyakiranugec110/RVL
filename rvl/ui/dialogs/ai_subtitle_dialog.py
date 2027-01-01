@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -65,6 +65,7 @@ from rvl.engine.subtitle_utils import (
     segments_to_srt,
     segments_to_vtt,
 )
+from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
 class AISubtitleDialog(QDialog):
@@ -132,6 +133,8 @@ class AISubtitleDialog(QDialog):
         self._build_ai_tab()
         self._build_sync_tab()
         self._build_online_tab()
+        make_tabs_scrollable(self.tabs)
+        self._opened_once = False
 
         # Bottom shared close bar
         close_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -140,6 +143,11 @@ class AISubtitleDialog(QDialog):
 
         self._refresh_status_banner()
         self._update_parsed_query()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        fit_to_screen(self, None if self._opened_once else QSize(1064, 900))
+        self._opened_once = True
 
     def select_tab(self, index: int) -> None:
         if 0 <= index < self.tabs.count():
