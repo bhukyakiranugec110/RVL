@@ -20,8 +20,8 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 
 ## Why RVL
 
-- **Picture matched to your screen.** RVL identifies each monitor and adjusts HDR and tone mapping to what it can show.
-- **Sound you can shape.** 20-band equalizer, virtual surround for headphones, compressor, dialogue boost and a final limiter.
+- **Picture tuned to your screen.** RVL reads your monitor's details from Windows and tunes HDR and tone mapping to match. Screens it doesn't recognise use estimated values, which you can adjust.
+- **Sound you can shape.** 20-band equalizer, virtual surround for 5.1/7.1 soundtracks on headphones, compressor, dialogue boost and a final limiter.
 - **Subtitles without the cloud.** Create, translate and re-time subtitles on your own PC.
 - **Private by design.** No account, telemetry or ads. RVL goes online only for [features you choose to use](#privacy).
 
@@ -53,7 +53,7 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 - GPU rendering through libmpv and libplacebo, using Direct3D 11 with Vulkan as a fallback
 - HDR output when Windows HDR is on, and tone mapping for standard displays when it is off
 - 11 tone-mapping curves plus Auto, each with a plain-language description
-- Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels
+- Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels (estimated for screens not in RVL's panel list)
 - Upscaling and sharpening with FSR, NVIDIA Image Scaling, FSRCNNX, ArtCNN and Anime4K
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
 - Automatic black-bar detection, crop presets, zoom, rotation and deinterlacing
@@ -62,7 +62,7 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 ### Audio
 
 - 20-band or 10-band equalizer with 14 presets, custom profiles and AutoEq import
-- Virtual 5.1/7.1 surround for headphones, with support for your own `.sofa` files
+- Virtual surround on headphones for 5.1/7.1 soundtracks (stereo music stays stereo), with support for your own `.sofa` files
 - Compressor, stereo widener, headphone crossfeed, bass and treble, virtual bass and dialogue boost
 - Separate sound profiles for headphones and speakers
 - WASAPI Exclusive mode, and HDMI passthrough for AC-3, E-AC-3, DTS, DTS-HD and TrueHD
