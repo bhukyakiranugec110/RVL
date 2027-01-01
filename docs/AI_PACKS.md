@@ -1,15 +1,15 @@
 # RVL Offline AI Packs — Download, Integration & Model Guide
 
-> **Runtime Included in v0.6.2+:** Starting with **RVL v0.6.2**, the complete offline AI runtime (`faster-whisper`, `ctranslate2`, `onnxruntime`, `tokenizers`, `sentencepiece`, and `silero_vad_v6.onnx`) is **bundled inside `update.exe`**. You only need to download the model weights you want (once). Everything runs **100% offline** on your PC with zero cloud APIs.
+> **Runtime included:** The complete offline AI runtime (`faster-whisper`, `ctranslate2`, `onnxruntime`, `tokenizers`, `sentencepiece`, and `silero_vad_v6.onnx`) is **included with RVL**. You only need to download the model weights you want (once). Everything runs **100% offline** on your PC with zero cloud APIs.
 
-Why aren't the model weights committed directly inside the Git repo or `update.exe`? Because high-accuracy models are huge (`141 MB` to `2.88 GB` each — `large-v3` alone exceeds GitHub's `2 GB` release-asset cap). Keeping weights separate lets you install only the packs that match your PC and disk space.
+Why aren't the model weights committed directly inside the Git repo or the installer? Because high-accuracy models are huge (`141 MB` to `2.88 GB` each — `large-v3` alone exceeds GitHub's `2 GB` release-asset cap). Keeping weights separate lets you install only the packs that match your PC and disk space.
 
 ---
 
 ## How to Download & Integrate AI Packs with RVL
 
 ### Option 1 — One-Click Inside RVL (Easiest, Recommended)
-1. Install or update to **RVL v0.6.2+**.
+1. Install or update to the [latest RVL](https://github.com/bhukyakiranugec110/RVL/releases/latest). You can also pick models during setup.
 2. Open **Tools → Preferences → AI Pack** (or click **Manage Models / API Key...** inside **Subtitle → AI Subtitles & Offline Translation...**).
 3. Tick **Enable AI Subtitles & Offline Translation Pack**.
 4. Select any model in the **Offline AI Models** table (start with **`Whisper Base.en`**, **`Whisper Base`**, or **`NLLB-200`**).
@@ -117,6 +117,8 @@ Subtitle Cues -> 100 Hz binary activity vector
 
 *(Clean synthetic speech is easier than movie dialogue with music/SFX; use the LibriSpeech Clean/Noisy column above when comparing movie fidelity across `small`, `medium`, `large-v3-turbo`, and `large-v3`.)*
 
+> **License note:** The NLLB-200 model is licensed by Meta under CC BY-NC 4.0, for **non-commercial use only**.
+
 ### Quick Recommendations — Which Pack Should You Install?
 - **Fastest Laptop Starter:** `base.en` (English) or `base` (Multilingual) + `tiny` (Live Ahead-of-Playhead)
 - **Best English Movie Quality on CPU:** `small.en`
@@ -143,7 +145,7 @@ Subtitle Cues -> 100 Hz binary activity vector
 
 ## Free Online Subtitle Libraries & Auto-Sync
 
-Prefer downloading human-made subtitles instead of generating them? Open **Subtitle → Find / Download Subtitles Online...** (strictly opt-in — RVL makes **zero** automatic network requests):
+Prefer downloading human-made subtitles instead of generating them? Open **Subtitle → Find / Download Subtitles Online...** (opt-in: nothing is searched or downloaded until you ask):
 - **SubDL** (Recommended — fast `.srt` zips, no login required)
 - **Subsource** (4K / Blu-ray remux sync notes)
 - **OpenSubtitles.org** (Largest catalog, language-filtered)

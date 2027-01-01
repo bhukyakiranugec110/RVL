@@ -16,19 +16,22 @@ It bundles and dynamically links or invokes the following open-source libraries,
 - **python-mpv** — GPLv2+ / AGPLv3+ / LGPLv2.1+. https://github.com/jaseg/python-mpv
 - **Pillow** — HPND License. https://python-pillow.org/
 - **NumPy** — BSD-3-Clause License. https://numpy.org/
+- **PyAV** — BSD-3-Clause License. https://github.com/PyAV-Org/PyAV
 - **charset-normalizer** — MIT License. https://github.com/jawah/charset_normalizer
 - **comtypes** — MIT License. https://github.com/enthought/comtypes
 - **winrt (`winrt-runtime`, `winrt-Windows.*`)** — MIT License.
 
-## Optional Offline AI Pack
+## Offline AI Runtime (bundled) and Models (optional downloads)
 - **faster-whisper** — MIT License (CTranslate2 inference engine for Whisper models). https://github.com/SYSTRAN/faster-whisper
 - **CTranslate2** — MIT License. https://github.com/OpenNMT/CTranslate2
+- **ONNX Runtime** — MIT License. https://github.com/microsoft/onnxruntime
+- **Silero VAD** — MIT License. https://github.com/snakers4/silero-vad
+- **Tokenizers** — Apache-2.0 License. https://github.com/huggingface/tokenizers
 - **SentencePiece** — Apache-2.0 License. https://github.com/google/sentencepiece
 - **Whisper Models (Systran CTranslate2)** — MIT License (`https://huggingface.co/Systran`).
 - **NLLB-200 Distilled 600M (Meta AI / CTranslate2 INT8)** — CC-BY-NC-4.0 (`https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8`).
 
-## Bundled GLSL Shaders (`shaders/`)
-- **Bundled GLSL Shaders (`shaders/`) & HRTF Dataset (`assets/hrtf/`)**
+## Bundled GLSL Shaders (`shaders/`) and HRTF Dataset (`assets/hrtf/`)
 - **MIT KEMAR HRTF SOFA (`assets/hrtf/mit_kemar_normal_pinna.sofa`)** — Copyright (c) 1994 MIT Media Laboratory (Bill Gardner and Keith Martin); provided free of charge for any use with attribution.
 - **RVL GPU NLMeans (`rvl_nlmeans.glsl`), Sharpen (`rvl_sharpen.glsl`), Color Correction (`rvl_color.glsl`), & HDR/Dynamic Range Boost (`rvl_hdr_boost.glsl`)** — GPLv3, RVL Contributors.
 - **AMD FidelityFX Super Resolution (`FSR.glsl`)** — MIT License, Copyright (c) 2021-2024 Advanced Micro Devices, Inc.; mpv GLSL port by agyild.
