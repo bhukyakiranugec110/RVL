@@ -837,6 +837,17 @@ class AudioConfig:
     )
     default_audio_profile: str = "RVK"
     normalizer_enabled: bool = False
+    # Audiophile Mode (optional, off by default): neutral chain, exclusive output, parametric EQ, DSD direct
+    audiophile_mode: bool = False
+    audiophile_scope: str = "music"  # music | all
+    audiophile_exclusive: bool = True
+    audiophile_dsd: str = "pcm"  # pcm | dop
+    audiophile_replaygain: str = "no"  # no | track | album
+    peq_enabled: bool = False
+    peq_auto_headroom: bool = True
+    peq_preamp_db: float = 0.0
+    peq_name: str = ""
+    peq_bands: list[dict[str, Any]] = field(default_factory=list)
     audio_delay: float = 0.0
     visualization: str = "none"  # none | spectrum | waveform | vectorscope | cqt
     preferred_audio_langs: list[str] = field(default_factory=lambda: ["eng", "en"])
@@ -959,6 +970,16 @@ class AppConfig:
             cfg.audio.eq_engine = "auto"
         if cfg.audio.widener_mode not in ("ms", "bs2b"):
             cfg.audio.widener_mode = "ms"
+        from rvl.engine.audiophile import normalize_peq_bands
+
+        cfg.audio.peq_bands = normalize_peq_bands(cfg.audio.peq_bands)
+        cfg.audio.peq_preamp_db = max(-20.0, min(6.0, float(cfg.audio.peq_preamp_db)))
+        if cfg.audio.audiophile_scope not in ("music", "all"):
+            cfg.audio.audiophile_scope = "music"
+        if cfg.audio.audiophile_dsd not in ("pcm", "dop"):
+            cfg.audio.audiophile_dsd = "pcm"
+        if cfg.audio.audiophile_replaygain not in ("no", "track", "album"):
+            cfg.audio.audiophile_replaygain = "no"
         cfg.audio.crossfade_sec = max(0.0, min(8.0, float(cfg.audio.crossfade_sec)))
         cfg.audio.lufs_target = max(-24.0, min(-10.0, float(cfg.audio.lufs_target)))
         if cfg.interface.music_ui_mode not in ("auto", "always", "video"):

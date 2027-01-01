@@ -31,6 +31,7 @@ from rvl.config.settings import AppConfig, ConfigStore
 from rvl.storage.database import RvlDatabase
 from rvl.storage.thumbnails import LibraryScanWorker
 from rvl.ui.icons import line_icon
+from rvl.ui.liquid_glass import ElidedLabel
 from rvl.ui.seek_slider import format_timestamp
 
 
@@ -43,6 +44,8 @@ class LibraryView(QWidget):
     play_next_batch_requested = Signal(list)
     enqueue_batch_requested = Signal(list)
     browse_folders_requested = Signal()
+    now_playing_requested = Signal()
+    scan_updated = Signal(int, int)  # files done, files in total; (0, 0) when finished
     reset_file_settings_requested = Signal(str)
 
     def __init__(self, db: RvlDatabase, store: ConfigStore, config: AppConfig, parent: QWidget | None = None) -> None:
@@ -98,16 +101,13 @@ class LibraryView(QWidget):
         top_row.addWidget(self.search_edit, 2)
         top_row.addWidget(self.cmb_media_type)
         top_row.addWidget(self.cmb_sort)
-        top_row.addWidget(self.chk_desc)
-        top_row.addWidget(self.chk_fav_only)
-        top_row.addWidget(self.chk_unwatched)
         top_row.addWidget(self.btn_browse_multi)
         top_row.addWidget(self.btn_scan)
         top_row.addWidget(self.btn_cancel_scan)
         layout.addLayout(top_row)
 
         batch_row = QHBoxLayout()
-        self.lbl_sel_count = QLabel("Tip: Ctrl/Shift-click multiple tracks or folders to queue together")
+        self.lbl_sel_count = ElidedLabel("Tip: Ctrl/Shift-click multiple tracks or folders to queue together")
         self.lbl_sel_count.setStyleSheet("color: #94A3B8; font-size: 11px;")
         self.btn_batch_play = QPushButton("Play Selected")
         self.btn_batch_play.setIcon(line_icon("play", 14, "#FFFFFF"))
@@ -117,6 +117,9 @@ class LibraryView(QWidget):
         for b in (self.btn_batch_play, self.btn_batch_next, self.btn_batch_queue):
             b.setEnabled(False)
         batch_row.addWidget(self.lbl_sel_count, 1)
+        batch_row.addWidget(self.chk_desc)
+        batch_row.addWidget(self.chk_fav_only)
+        batch_row.addWidget(self.chk_unwatched)
         batch_row.addWidget(self.btn_batch_play)
         batch_row.addWidget(self.btn_batch_next)
         batch_row.addWidget(self.btn_batch_queue)
@@ -147,16 +150,20 @@ class LibraryView(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, sec_id)
             self.section_list.addItem(it)
         self.section_list.setCurrentRow(0)
+        self.btn_now_playing = QPushButton("Back to Now Playing")
+        self.btn_now_playing.setIcon(line_icon("back", 14, "#FFFFFF"))
+        self.btn_now_playing.clicked.connect(self.now_playing_requested.emit)
+        self.btn_now_playing.hide()
+        ll.addWidget(self.btn_now_playing)
         ll.addWidget(QLabel("Views:"))
         ll.addWidget(self.section_list)
 
+        ll.addWidget(QLabel("Watched Folders:"))
         f_hdr = QHBoxLayout()
-        f_hdr.addWidget(QLabel("Watched Folders:"))
-        btn_add_f = QPushButton("+")
-        btn_add_f.setFixedWidth(28)
-        btn_rem_f = QPushButton("-")
-        btn_rem_f.setFixedWidth(28)
-        f_hdr.addStretch(1)
+        btn_add_f = QPushButton("Add")
+        btn_add_f.setToolTip("Watch another folder")
+        btn_rem_f = QPushButton("Remove")
+        btn_rem_f.setToolTip("Stop watching the selected folder")
         f_hdr.addWidget(btn_add_f)
         f_hdr.addWidget(btn_rem_f)
         ll.addLayout(f_hdr)
@@ -274,6 +281,7 @@ class LibraryView(QWidget):
             self.scan_progress.setMaximum(total)
             self.scan_progress.setValue(done)
         self.scan_progress.setFormat(f"Scanning {done}/{total}: {name}")
+        self.scan_updated.emit(done, max(1, total))
 
     def schedule_refresh(self, delay_ms: int = 150) -> None:
         """Debounced refresh_cards(); repeated calls within *delay_ms* collapse into one."""
@@ -287,6 +295,7 @@ class LibraryView(QWidget):
         self.btn_scan.setEnabled(True)
         self.btn_cancel_scan.setVisible(False)
         self.refresh_cards()
+        self.scan_updated.emit(0, 0)
 
     def _on_section_changed(self, cur: QListWidgetItem | None) -> None:
         if cur:
@@ -430,6 +439,10 @@ class LibraryView(QWidget):
         if mode == "favorites":
             self.section_list.setCurrentRow(2)
             idx = self.cmb_media_type.findData("audio")
+            if idx >= 0:
+                self.cmb_media_type.setCurrentIndex(idx)
+        elif mode == "video":
+            idx = self.cmb_media_type.findData("video")
             if idx >= 0:
                 self.cmb_media_type.setCurrentIndex(idx)
         elif mode == "albums":

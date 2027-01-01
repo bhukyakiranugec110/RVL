@@ -264,7 +264,7 @@ def test_audio_view_duet_focus_and_preferences_persistence(tmp_path: Path) -> No
             app.processEvents()
             assert not view.logo_tile.geometry().intersects(view.btn_sidebar_toggle.geometry())
             assert view.hero_cover.geometry().bottom() <= view.title_lbl.geometry().top() + view.title_lbl.parentWidget().pos().y() + 2
-            assert view.spectrum_bar.height() >= 30
+            assert view.eq_curve.height() >= 30
 
         # Toggle Lyrics Focus
         assert not view.is_lyrics_focus_active()

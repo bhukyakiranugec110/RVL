@@ -1120,6 +1120,8 @@ class PreferencesDialog(QDialog):
         a = self.config.audio
         a.device = str(self.cmb_adev.currentData())
         a.bit_perfect = self.chk_bp.isChecked()
+        if a.bit_perfect:
+            a.audiophile_mode = False
         a.wasapi_exclusive = self.chk_wasapi_excl.isChecked() or a.bit_perfect
         a.hdmi_passthrough = self.chk_spdif.isChecked()
         a.spdif_codecs = self.edit_spdif.text().strip() or "ac3,eac3,dts,dts-hd,truehd"

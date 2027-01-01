@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.icons import draw_line_icon
-from rvl.ui.liquid_glass import GlassPillButton
+from rvl.ui.liquid_glass import ElidedLabel, GlassPillButton
 from rvl.ui.tokens import LiquidThemePalette, os_prefers_transparency, resolve_liquid_palette, ui_font
 
 
@@ -161,7 +161,7 @@ class _RoundedMiniArt(QLabel):
             sc = self._pm.scaled(52, 52, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
             p.drawPixmap(int((52 - sc.width()) * 0.5), int((52 - sc.height()) * 0.5), sc)
         else:
-            p.fillRect(r, QColor("#FF3D9A"))
+            p.fillRect(r, QColor(255, 255, 255, 26))
         p.end()
 
 
@@ -182,7 +182,7 @@ class MusicMiniCard(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(446, 76)
+        self.setFixedSize(470, 76)
         self._drag_origin: QPoint | None = None
         self._palette: LiquidThemePalette = resolve_liquid_palette("auto")
         self._ontop: bool = True
@@ -207,9 +207,9 @@ class MusicMiniCard(QWidget):
 
         txt = QVBoxLayout()
         txt.setSpacing(2)
-        self.title_lbl = QLabel("No Track Playing")
+        self.title_lbl = ElidedLabel("No Track Playing")
         self.title_lbl.setFont(ui_font(13, 700, tight_tracking=True))
-        self.artist_lbl = QLabel("Mini player · always on top")
+        self.artist_lbl = ElidedLabel("Mini player · always on top")
         self.artist_lbl.setFont(ui_font(11, 500))
         txt.addStretch(1)
         txt.addWidget(self.title_lbl)
@@ -217,29 +217,38 @@ class MusicMiniCard(QWidget):
         txt.addStretch(1)
         root.addLayout(txt, 1)
 
+        self.btn_prev = GlassPillButton("", icon_name="prev", flat=True, icon_size=15)
+        self.btn_prev.setFixedSize(32, 32)
+        self.btn_prev.setToolTip("Previous Track")
+        self.btn_prev.clicked.connect(self.prev_requested.emit)
+
         self.btn_play = _MiniCirclePlayBtn(self)
+        self.btn_play.setToolTip("Play / Pause")
         self.btn_play.clicked.connect(self.play_pause_requested.emit)
 
-        self.btn_next = GlassPillButton("", icon_name="next", icon_size=15)
+        self.btn_next = GlassPillButton("", icon_name="next", flat=True, icon_size=15)
         self.btn_next.setFixedSize(32, 32)
+        self.btn_next.setToolTip("Next Track")
         self.btn_next.clicked.connect(self.next_requested.emit)
 
-        self.btn_pin = GlassPillButton("", icon_name="pin_filled", icon_size=13)
+        self.btn_pin = GlassPillButton("", icon_name="pin_filled", flat=True, icon_size=13)
         self.btn_pin.setFixedSize(26, 26)
         self.btn_pin.setToolTip("Toggle Always on Top")
         self.btn_pin.clicked.connect(self._toggle_pin)
 
-        self.btn_expand = GlassPillButton("", icon_name="expand", icon_size=13)
+        self.btn_expand = GlassPillButton("", icon_name="expand", flat=True, icon_size=13)
         self.btn_expand.setFixedSize(26, 26)
         self.btn_expand.setToolTip("Expand Full Window")
         self.btn_expand.clicked.connect(self.expand_requested.emit)
 
-        self.btn_close = GlassPillButton("", icon_name="close", icon_size=12)
+        self.btn_close = GlassPillButton("", icon_name="close", flat=True, icon_size=12)
         self.btn_close.setFixedSize(26, 26)
         self.btn_close.setToolTip("Hide Mini Player (Ctrl+Shift+M)")
         self.btn_close.clicked.connect(self._close_clicked)
 
-        for w in (self.btn_play, self.btn_next, self.btn_pin, self.btn_expand, self.btn_close):
+        root.setSpacing(6)
+        root.insertSpacing(1, 6)
+        for w in (self.btn_prev, self.btn_play, self.btn_next, self.btn_pin, self.btn_expand, self.btn_close):
             root.addWidget(w)
 
         self.apply_palette(self._palette)
@@ -255,7 +264,7 @@ class MusicMiniCard(QWidget):
         self._palette = pal
         self.btn_play.set_light(pal.is_light)
         self.btn_play.set_motion_enabled(not pal.reduce_motion)
-        for b in (self.btn_next, self.btn_pin, self.btn_expand, self.btn_close):
+        for b in (self.btn_prev, self.btn_next, self.btn_pin, self.btn_expand, self.btn_close):
             b.set_palette_tokens(pal)
         self.title_lbl.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
         self.artist_lbl.setStyleSheet(f"color: {pal.text_muted}; background: transparent;")
@@ -318,10 +327,10 @@ class MusicMiniCard(QWidget):
         cover_pm: QPixmap | None = None,
         accent_hex: str = "#FF3D9A",
     ) -> None:
-        t_elided = self.title_lbl.fontMetrics().elidedText(title or "No Track Playing", Qt.TextElideMode.ElideRight, 165)
-        a_elided = self.artist_lbl.fontMetrics().elidedText(artist or "RVL Music", Qt.TextElideMode.ElideRight, 165)
-        self.title_lbl.setText(t_elided)
-        self.artist_lbl.setText(a_elided)
+        self.title_lbl.setText(title or "No Track Playing")
+        self._artist_line = artist or "RVL Music"
+        self._last_lyric_raw = ""
+        self.artist_lbl.setText(self._artist_line)
         pm = cover_pm if (cover_pm is not None and not cover_pm.isNull()) else self._cover_pm
         self.art_lbl.set_art(pm)
         self.update()
@@ -330,8 +339,7 @@ class MusicMiniCard(QWidget):
         clean = text.strip() if text else ""
         if clean and clean != self._last_lyric_raw:
             self._last_lyric_raw = clean
-            elided = self.artist_lbl.fontMetrics().elidedText(clean, Qt.TextElideMode.ElideRight, 165)
-            self.artist_lbl.setText(elided)
+            self.artist_lbl.setText(clean)
 
     def set_paused(self, paused: bool) -> None:
         self.btn_play.set_paused(paused)

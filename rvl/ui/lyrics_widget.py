@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rvl.ui.liquid_glass import ElidedLabel
 from rvl.engine.audio_metadata import LyricLine, ParsedLyrics
 
 
@@ -51,24 +52,23 @@ def _split_featured_artists(artists_str: str) -> list[str]:
     return parts
 
 
-def _blur_qimage(src: QImage, radius_px: float) -> QImage:
-    """Fast one-time offscreen optical blur via Pillow on cached lyric bitmap (never runs per-frame)."""
-    if radius_px <= 0.15 or src.isNull():
-        return src
-    try:
-        from PIL import Image, ImageFilter
+def _glow_from_text(src: QImage, color: QColor, sigma: float) -> QImage:
+    """Soft halo of *color* in the shape of the text in *src*. Made once per line, never per frame."""
+    from PIL import Image, ImageChops, ImageFilter
 
-        img_rgba = src.convertToFormat(QImage.Format.Format_RGBA8888)
-        w, h = img_rgba.width(), img_rgba.height()
-        if w <= 1 or h <= 1:
-            return src
-        raw = bytes(img_rgba.constBits())
-        pil = Image.frombytes("RGBA", (w, h), raw, "raw", "RGBA")
-        pil_blur = pil.filter(ImageFilter.GaussianBlur(radius=float(radius_px)))
-        out_bytes = pil_blur.tobytes("raw", "RGBA")
-        return QImage(out_bytes, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
-    except Exception:
-        return src
+    a8 = src.convertToFormat(QImage.Format.Format_Alpha8)
+    w, h = a8.width(), a8.height()
+    shape = Image.frombytes("L", (w, h), bytes(a8.constBits()), "raw", "L", a8.bytesPerLine())
+    wide = shape.filter(ImageFilter.GaussianBlur(sigma)).point(lambda v: int(v * 0.72))
+    near = shape.filter(ImageFilter.GaussianBlur(sigma * 0.4)).point(lambda v: int(v * 0.22))
+    mask = QImage(ImageChops.add(wide, near).tobytes(), w, h, w, QImage.Format.Format_Alpha8)
+    out = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(color)
+    p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    p.drawImage(0, 0, mask)
+    p.end()
+    return out
 
 
 class LyricsCanvas(QWidget):
@@ -104,7 +104,9 @@ class LyricsCanvas(QWidget):
         self._layer_buf_key: tuple[int, int, float] = (0, 0, 0.0)
         self._mask_grad: QLinearGradient | None = None
         self._mask_grad_h: int = 0
-        self._blur_cache: OrderedDict[tuple[int, int, int, bool, int], QPixmap] = OrderedDict()
+        self._glow_cache: OrderedDict[tuple[int, int, int], QPixmap] = OrderedDict()
+        self._prev_idx: int = -1  # the line that was being sung just before
+        self._focus_v: float = 1.0  # 0 = the new line has only just begun, 1 = fully lit
 
         # Cached fonts & metrics (avoid constructing 4+ QFonts on every paintEvent)
         self._f_active = self._build_font_active()
@@ -127,6 +129,11 @@ class LyricsCanvas(QWidget):
         self._anim = QPropertyAnimation(self, b"scrollOffsetY", self)
         self._anim.setDuration(450)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._focus_anim = QPropertyAnimation(self, b"focusLevel", self)
+        self._focus_anim.setDuration(520)
+        self._focus_anim.setStartValue(0.0)
+        self._focus_anim.setEndValue(1.0)
+        self._focus_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
     def _build_font_active(self) -> QFont:
         f = QFont()
@@ -180,16 +187,26 @@ class LyricsCanvas(QWidget):
 
     scrollOffsetY = Property(float, _get_scroll_y, _set_scroll_y)
 
+    def _get_focus(self) -> float:
+        return self._focus_v
+
+    def _set_focus(self, val: float) -> None:
+        self._focus_v = float(val)
+        self.update()
+
+    focusLevel = Property(float, _get_focus, _set_focus)
+
     def set_accent_color(self, hex_color: str) -> None:
         col = QColor(hex_color)
         if col.isValid():
             self._accent = col
+            self._glow_cache.clear()
             self.update()
 
     def set_light_mode(self, is_light: bool) -> None:
         if bool(is_light) != self._light_mode:
             self._light_mode = bool(is_light)
-            self._blur_cache.clear()
+            self._glow_cache.clear()
             self.update()
 
     def set_reduce_motion(self, reduce_motion: bool) -> None:
@@ -198,7 +215,7 @@ class LyricsCanvas(QWidget):
 
     def set_artists_hint(self, artists_str: str) -> None:
         self._artists_hint = _split_featured_artists(artists_str)
-        self._blur_cache.clear()
+        self._glow_cache.clear()
         self._rebuild_layout()
         self.update()
 
@@ -213,7 +230,7 @@ class LyricsCanvas(QWidget):
         self._scroll_y = 0.0
         self._target_y = 0.0
         self._anim.stop()
-        self._blur_cache.clear()
+        self._glow_cache.clear()
         self._rebuild_layout()
         if self._lyrics.is_synced and self._current_pos > 0:
             self.update_position(self._current_pos, self._duration)
@@ -234,7 +251,12 @@ class LyricsCanvas(QWidget):
         if idx < 0:
             idx = -1
         if idx != self._active_idx:
-            self._active_idx = idx
+            self._prev_idx, self._active_idx = self._active_idx, idx
+            self._focus_anim.stop()
+            self._focus_v = 1.0
+            if self.isVisible() and not self._reduce_motion:
+                self._focus_v = 0.0
+                self._focus_anim.start()
             if self._manual_scroll_until <= 0.0:
                 self._center_on_active(animate=not self._reduce_motion)
             else:
@@ -321,7 +343,7 @@ class LyricsCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._blur_cache.clear()
+        self._glow_cache.clear()
         if self.isVisible():
             self._center_on_active(animate=False)
 
@@ -394,43 +416,31 @@ class LyricsCanvas(QWidget):
                 return max(0.06, min(1.0, reached / total_chars))
         return max(0.08, min(1.0, (eff_pos - ln.time_sec) / max(0.4, end_t - ln.time_sec)))
 
-    def _inactive_blurred_pixmap(
-        self,
-        idx: int,
-        text: str,
-        width_px: int,
-        height_px: int,
-        align_flag: Qt.AlignmentFlag,
-        blur_bucket: int,
-    ) -> QPixmap:
-        key = (idx, width_px, height_px, self._light_mode, blur_bucket)
-        cached = self._blur_cache.get(key)
-        if cached is not None:
-            self._blur_cache.move_to_end(key)
-            return cached
+    def _glow_for(self, idx: int, text: str, width: int, height: int, align: Qt.AlignmentFlag) -> tuple[QPixmap, float]:
+        """Halo behind the line being sung, drawn at half size (it is blurred anyway), and its margin."""
+        sigma = 26.0 if self._immersive else 13.0
+        margin = sigma * 2.4
+        key = (idx, width, height)
+        pm = self._glow_cache.get(key)
+        if pm is None:
+            img = QImage(int((width + 2 * margin) / 2) + 1, int((height + 2 * margin) / 2) + 1, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(Qt.GlobalColor.transparent)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            p.scale(0.5, 0.5)
+            p.setFont(self._f_active)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(QRectF(margin, margin, width, height), align | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
+            p.end()
+            pm = QPixmap.fromImage(_glow_from_text(img, self._accent, sigma * 0.5))
+            self._glow_cache[key] = pm
+            while len(self._glow_cache) > 8:
+                self._glow_cache.popitem(last=False)
+        return pm, margin
 
-        img = QImage(max(4, width_px + 12), max(4, height_px + 12), QImage.Format.Format_ARGB32_Premultiplied)
-        img.fill(Qt.GlobalColor.transparent)
-        ip = QPainter(img)
-        ip.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        ip.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        ip.setFont(self._font_inactive())
-        fg = QColor("#111827") if self._light_mode else QColor("#FFFFFF")
-        ip.setPen(fg)
-        ip.drawText(
-            QRectF(6.0, 6.0, float(width_px), float(height_px)),
-            align_flag | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
-            text,
-        )
-        ip.end()
-
-        rad = 0.0 if blur_bucket == 0 else (0.55 if blur_bucket == 1 else 1.15)
-        blurred = _blur_qimage(img, rad) if rad > 0.1 else img
-        pm = QPixmap.fromImage(blurred)
-        self._blur_cache[key] = pm
-        while len(self._blur_cache) > 160:
-            self._blur_cache.popitem(last=False)
-        return pm
+    def _rest_alpha(self, idx: int) -> int:
+        """Brightness of a line that is not being sung: dim, and dimmer further away."""
+        return {0: 110, 1: 92, 2: 72}.get(abs(idx - self._active_idx), 54)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         w = self.width()
@@ -493,7 +503,7 @@ class LyricsCanvas(QWidget):
             cur_y = draw_y
             if show_singer and singer_txt:
                 s_col = QColor(base_fg)
-                s_col.setAlpha(170)
+                s_col.setAlpha(170 if idx == self._active_idx or not self._lyrics.is_synced else 90)
                 p.setFont(singer_font)
                 p.setPen(s_col)
                 p.drawText(
@@ -505,7 +515,6 @@ class LyricsCanvas(QWidget):
 
             is_active = self._lyrics.is_synced and idx == self._active_idx
             is_hover = self._lyrics.is_synced and idx == self._hover_idx
-            dist = abs(idx - self._active_idx) if (self._lyrics.is_synced and self._active_idx >= 0) else 0
             txt = ln.text or "♪"
             text_rect = QRectF(col_x, cur_y, col_w, max(24.0, lh - (cur_y - draw_y)))
 
@@ -516,57 +525,56 @@ class LyricsCanvas(QWidget):
                 p.setBrush(hov)
                 p.drawRoundedRect(hit_rect.adjusted(-6, -2, 6, 4), 12.0, 12.0)
 
+            flags = align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap
+            lit = self._focus_v
+            ink = QColor(base_fg)
             if is_active:
-                p.setFont(active_font)
-                # Subtle crisp glow without blurring glyphs
-                glow_col = QColor(self._accent if self._light_mode else base_fg)
-                glow_col.setAlpha(28 if self._light_mode else 26)
-                p.setPen(glow_col)
-                p.drawText(text_rect.translated(0.0, 1.0), align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, txt)
+                # The line grows into place and its halo fades in with it
+                p.save()
+                grow = 0.9 + 0.1 * lit
+                ax, ay = text_rect.right() if is_v2 else text_rect.left(), text_rect.center().y()
+                p.translate(ax, ay)
+                p.scale(grow, grow)
+                p.translate(-ax, -ay)
+                glow, m = self._glow_for(idx, txt, int(text_rect.width()), int(text_rect.height()), align_h)
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                p.setOpacity(lit)
+                p.drawPixmap(QRectF(text_rect.left() - m, text_rect.top() - m, glow.width() * 2.0, glow.height() * 2.0), glow, QRectF(glow.rect()))
+                p.setOpacity(1.0)
 
+                p.setFont(active_font)
+                full = int(110 + 145 * lit)
                 if ln.words:
                     prog = self._active_line_progress(idx)
-                    unlit = QColor(base_fg)
-                    unlit.setAlpha(196)
-                    p.setPen(unlit)
-                    p.drawText(text_rect, align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, txt)
+                    ink.setAlpha(122)
+                    p.setPen(ink)
+                    p.drawText(text_rect, flags, txt)
 
                     br = fm_act.boundingRect(0, 0, int(col_w), 600, align_h | Qt.TextFlag.TextWordWrap, txt)
                     clip_x = col_x + (col_w - float(br.width())) * (1.0 - prog) if is_v2 else col_x
-                    clip_w = max(8.0, float(col_w) * prog)
-                    p.save()
-                    p.setClipRect(QRectF(clip_x, text_rect.top() - 4.0, clip_w, text_rect.height() + 8.0))
-                    lit = QColor(base_fg)
-                    lit.setAlpha(255)
-                    p.setPen(lit)
-                    p.drawText(text_rect, align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, txt)
-                    p.restore()
-                else:
-                    lit = QColor(base_fg)
-                    lit.setAlpha(255)
-                    p.setPen(lit)
-                    p.drawText(text_rect, align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, txt)
+                    p.setClipRect(QRectF(clip_x, text_rect.top() - 4.0, max(8.0, float(col_w) * prog), text_rect.height() + 8.0))
+                ink.setAlpha(full)
+                p.setPen(ink)
+                p.drawText(text_rect, flags, txt)
+                p.restore()
             else:
                 if not self._lyrics.is_synced:
                     alpha = 216
                 elif is_hover:
-                    alpha = 235
-                elif dist == 1:
-                    alpha = 190
-                elif dist == 2:
-                    alpha = 148
+                    alpha = 205
                 else:
-                    alpha = 108
-                col_inact = QColor(base_fg)
-                col_inact.setAlpha(alpha)
+                    alpha = self._rest_alpha(idx)
+                    if idx == self._prev_idx and lit < 1.0:
+                        alpha = int(alpha + (255 - alpha) * (1.0 - lit))  # the last line dims as the new one lights up
+                ink.setAlpha(alpha)
                 p.setFont(inactive_font)
-                p.setPen(col_inact)
-                p.drawText(text_rect, align_h | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, txt)
+                p.setPen(ink)
+                p.drawText(text_rect, flags, txt)
 
             if ln.sub_text:
                 p.setFont(sub_font)
                 scol = QColor(base_fg)
-                scol.setAlpha(210 if is_active else 145)
+                scol.setAlpha(210 if is_active else (145 if not self._lyrics.is_synced else self._rest_alpha(idx)))
                 p.setPen(scol)
                 br_t = (fm_act if is_active else fm_norm).boundingRect(0, 0, int(col_w), 600, align_h | Qt.TextFlag.TextWordWrap, txt)
                 sub_rect = QRectF(col_x, cur_y + float(br_t.height()) + 4.0, col_w, 60.0)
@@ -610,7 +618,7 @@ class SyncedLyricsWidget(QWidget):
         hdr = QHBoxLayout(self.hdr_widget)
         hdr.setContentsMargins(8, 2, 8, 2)
         hdr.setSpacing(6)
-        self.lbl_status = QLabel("Synced · none")
+        self.lbl_status = ElidedLabel("Synced · none")
         self.btn_sync_minus = QPushButton("-0.5s")
         self.btn_sync_plus = QPushButton("+0.5s")
         self.btn_load_lrc = QPushButton(".lrc")
@@ -619,8 +627,10 @@ class SyncedLyricsWidget(QWidget):
         for b in (self.btn_sync_minus, self.btn_sync_plus, self.btn_load_lrc, self.btn_copy):
             b.setFixedHeight(24)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-        hdr.addWidget(self.lbl_status)
-        hdr.addStretch(1)
+        self.btn_sync_minus.setToolTip("Show the lyrics half a second earlier or later if they don't match the song")
+        self.btn_sync_plus.setToolTip(self.btn_sync_minus.toolTip())
+        self.btn_copy.setToolTip("Copy all the lyrics")
+        hdr.addWidget(self.lbl_status, 1)
         hdr.addWidget(self.btn_sync_minus)
         hdr.addWidget(self.btn_sync_plus)
         hdr.addWidget(self.btn_load_lrc)

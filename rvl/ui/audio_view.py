@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QFontMetrics,
     QLinearGradient,
     QMouseEvent,
     QPainter,
@@ -21,12 +18,10 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QBoxLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -39,32 +34,30 @@ from rvl.engine.audio_metadata import (
     ParsedLyrics,
     extract_dominant_palette,
     extract_palette_blobs,
-    find_folder_cover_art,
 )
 from rvl.engine.dll_loader import get_resource_path
+from rvl.ui.eq_curve import EqCurveView
 from rvl.ui.fullscreen_controller import AnimatedPlayPauseButton
 from rvl.ui.icons import line_icon
 from rvl.ui.liquid_glass import (
+    ElidedLabel,
     GlassPanel,
     GlassPillButton,
     GlassSegmentedControl,
     GlassVolumeSlider,
     LiquidMeshBackdrop,
+    WindowButtons,
 )
 from rvl.ui.lyrics_focus_view import ImmersiveLyricsFocusView
 from rvl.ui.lyrics_widget import SyncedLyricsWidget
+from rvl.ui.music_lists import MusicBrowsePage, TrackInfoLoader, TrackListView, add_menu_item, clean_names, paint_cover, show_plain_menu
+from rvl.ui.music_seekbar import GlowSeekbar, SlimSeekbar
 from rvl.ui.seek_slider import format_timestamp
 from rvl.ui.tokens import (
-    RADIUS_CARD,
-    RADIUS_PANEL_LG,
-    RADIUS_PANEL_MD,
-    RADIUS_PANEL_SM,
     RADIUS_PILL,
     SPACE_8,
     SPACE_12,
     SPACE_16,
-    SPACE_20,
-    SPACE_24,
     LiquidThemePalette,
     resolve_liquid_palette,
     short_codec_name,
@@ -72,8 +65,9 @@ from rvl.ui.tokens import (
     ui_font,
 )
 from rvl.ui.vinyl_cover import HeroCoverWidget
-from rvl.ui.waveform_seekbar import MiniSpectrumBar, WaveformSeekbar
 
+
+_PANEL_RADIUS = 26  # music always wears the iOS look, whatever style the rest of RVL uses
 
 _QUICK_EQ_PRESETS: tuple[tuple[str, str], ...] = (
     ("Clean Bass / Controlled V-Shape", "Music Hi-Fi — Deep tight sub-bass + crisp vocals"),
@@ -87,11 +81,11 @@ _QUICK_EQ_PRESETS: tuple[tuple[str, str], ...] = (
 
 
 class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
-    """60px glossy primary Play/Pause button (clean white Apple Music circle in auto mode)."""
+    """Glossy primary Play/Pause button (clean white Apple Music circle in auto mode)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(60, 60)
+        self.setFixedSize(50, 50)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._accent = QColor("#FFFFFF")
         self._accent2 = QColor("#CBD5E1")
@@ -155,19 +149,19 @@ class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
         p.setPen(QPen(QColor(255, 255, 255, 145 if is_white_mode else 128), 1.1))
         p.drawEllipse(rect)
         glyph_c = QColor("#0F172A") if is_white_mode else QColor("#FFFFFF")
-        self._paint_morph_glyph(p, scale_factor=1.20, glyph_color=glyph_c)
+        self._paint_morph_glyph(p, scale_factor=1.0, glyph_color=glyph_c)
         p.end()
 
 
 class _SearchCapsuleButton(GlassPanel):
-    """Floating glass search capsule ('Search songs, artists, lyrics' + 'Ctrl K')."""
+    """Search button that opens the song and command search (Ctrl K)."""
 
     clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(material="clear", radius=RADIUS_PILL, hover_lift=True, parent=parent)
-        self.setFixedHeight(40)
-        self.setMinimumWidth(160)
+        self.setFixedHeight(36)
+        self.setMinimumWidth(120)
         self.setMaximumWidth(390)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -177,11 +171,12 @@ class _SearchCapsuleButton(GlassPanel):
 
         self.ico = QLabel()
         self.ico.setFixedSize(16, 16)
-        self.lbl = QLabel("Search songs, artists, lyrics")
+        self.lbl = ElidedLabel("Search songs, artists and actions")
         self.lbl.setFont(ui_font(12, QFont.Weight.Medium))
         self.kbd = QLabel("Ctrl K")
         self.kbd.setFont(ui_font(10, QFont.Weight.DemiBold))
         self.kbd.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.kbd.setFixedHeight(22)
 
         lay.addWidget(self.ico)
         lay.addWidget(self.lbl, 1)
@@ -259,12 +254,12 @@ class _LogoBadgeWidget(QWidget):
 
 
 class _ClickableDspCard(GlassPanel):
-    """Sidebar bottom 'AUDIO DSP' glass card showing active preset + 10-bar gradient EQ."""
+    """Sidebar card with the sound preset in use and its equalizer curve."""
 
     clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(material="clear", radius=RADIUS_CARD, hover_lift=True, parent=parent)
+        super().__init__(material="clear", radius=_PANEL_RADIUS - 6, hover_lift=True, parent=parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Open Audio Effects & Equalizer Studio (Ctrl+E)")
 
@@ -276,86 +271,47 @@ class _ClickableDspCard(GlassPanel):
         super().mousePressEvent(event)
 
 
-class _CarouselTrackCard(GlassPanel):
-    """Liquid Glass Up Next queue card (44px rounded artwork + title + artist)."""
+class _BarTrack(QWidget):
+    """Small cover with two lines in the player bar: what plays next, or what is playing while browsing."""
 
-    clicked = Signal(int)
+    clicked = Signal()
 
-    def __init__(
-        self,
-        queue_idx: int,
-        title: str,
-        artist: str,
-        thumb: QPixmap,
-        is_current: bool,
-        pal: LiquidThemePalette,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(material="clear", radius=16, hover_lift=True, parent=parent)
-        self._queue_idx = int(queue_idx)
-        self._is_current = bool(is_current)
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(50)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(236, 56)
+        self._pm: QPixmap | None = None
+        self._icon = "songs"
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(60, 6, 0, 6)
+        lay.setSpacing(0)
+        self.top = ElidedLabel("")
+        self.top.setFont(ui_font(13, QFont.Weight.DemiBold))
+        self.sub = ElidedLabel("")
+        self.sub.setFont(ui_font(11, QFont.Weight.Medium))
+        for w in (self.top, self.sub):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            lay.addWidget(w)
 
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(7, 6, 10, 6)
-        lay.setSpacing(10)
-
-        art_lbl = QLabel()
-        art_lbl.setFixedSize(44, 44)
-        art_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        if not thumb.isNull():
-            scaled = thumb.scaled(
-                44,
-                44,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            rounded = QPixmap(44, 44)
-            rounded.fill(Qt.GlobalColor.transparent)
-            pt = QPainter(rounded)
-            pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0.0, 0.0, 44.0, 44.0), 11.0, 11.0)
-            pt.setClipPath(path)
-            pt.drawPixmap(0, 0, scaled)
-            pt.end()
-            art_lbl.setPixmap(rounded)
-        else:
-            bg_c = "rgba(17, 24, 39, 28)" if pal.is_light else "rgba(255, 255, 255, 26)"
-            art_lbl.setStyleSheet(f"background: {bg_c}; border-radius: 11px;")
-        lay.addWidget(art_lbl)
-
-        txt = QVBoxLayout()
-        txt.setSpacing(1)
-        clean_t, clean_a, _ = split_song_title_and_subtitle(title or "Untitled", artist or "")
-        tf = ui_font(12, QFont.Weight.Bold)
-        af = ui_font(11, QFont.Weight.Normal)
-        el_t = QFontMetrics(tf).elidedText(clean_t, Qt.TextElideMode.ElideRight, 158)
-        sub_a = "" if clean_a in ("", "Unknown Artist") else clean_a
-        el_a = QFontMetrics(af).elidedText(sub_a, Qt.TextElideMode.ElideRight, 158) if sub_a else ""
-        self._t_lbl = QLabel(el_t)
-        self._t_lbl.setFont(tf)
-        self._a_lbl = QLabel(el_a)
-        self._a_lbl.setFont(af)
-        txt.addWidget(self._t_lbl)
-        txt.addWidget(self._a_lbl)
-        lay.addLayout(txt, 1)
-
-        self.apply_palette_tokens(pal)
-
-    def apply_palette_tokens(self, pal: LiquidThemePalette) -> None:
-        self.set_palette_tokens(pal)
-        t_col = pal.accent if (self._is_current and pal.is_light) else pal.text_primary
-        self._t_lbl.setStyleSheet(f"color: {t_col}; background: transparent; border: none;")
-        self._a_lbl.setStyleSheet(f"color: {pal.text_secondary}; background: transparent; border: none;")
+    def set_content(self, pm: QPixmap | None, top: str, sub: str, tip: str) -> None:
+        self._pm = pm
+        self.top.setText(top)
+        self.sub.setText(sub)
+        self.setToolTip(tip)
+        self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self._queue_idx)
+            self.clicked.emit()
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        paint_cover(p, QRectF(0, 1, 48, 48), self._pm, 9)
+        p.end()
 
 
 class AudioOnlyView(QWidget):
@@ -377,7 +333,12 @@ class AudioOnlyView(QWidget):
     queue_move_requested = Signal(int, int)
     queue_remove_requested = Signal(list)
     browse_folders_requested = Signal()
-    navigate_library_requested = Signal(str)
+    open_menu_requested = Signal()
+    more_menu_requested = Signal()
+    home_requested = Signal()
+    minimize_requested = Signal()
+    fullscreen_requested = Signal()
+    close_requested = Signal()
     open_effects_requested = Signal()
     switch_eq_preset_requested = Signal(str)
     toggle_mini_card_requested = Signal()
@@ -388,6 +349,7 @@ class AudioOnlyView(QWidget):
     right_tab_changed = Signal(str)
     sidebar_toggled = Signal(bool)
     output_device_requested = Signal()
+    sound_details_requested = Signal()
     sleep_timer_requested = Signal()
     appearance_palette_changed = Signal(object)
 
@@ -400,8 +362,7 @@ class AudioOnlyView(QWidget):
         self._duration: float = 0.0
         self._position: float = 0.0
         self._paused: bool = True
-        self._cover_bytes: bytes | None = None
-        self._cover_key: str = ""
+        self._cover_pm: QPixmap | None = None
         self._album_blobs: list[str] | None = None
         self._album_accent: str = ""
         self._appearance_preset: str = "auto"
@@ -418,9 +379,18 @@ class AudioOnlyView(QWidget):
         self._current_lyrics: ParsedLyrics = ParsedLyrics()
         self._current_clean_title: str = "No Track Playing"
         self._current_artists: str = ""
-        self._thumb_cache: OrderedDict[str, QPixmap] = OrderedDict()
         self._sidebar_user_collapsed: bool = True
-        self._sidebar_effective_collapsed: bool = True
+        self._panel_shown: bool = True  # lyrics / queue / EQ panel in a wide window
+        self._panel_front: bool = False  # narrow window: that panel instead of the cover
+        self._narrow: bool = False
+        self._top_clearance: int = 0
+        self._next_index: int | None = None
+        self._device_label: str = "System Default"
+        self._sleep_label: str = ""
+        self._styled_for: tuple[LiquidThemePalette, str] | None = None
+        self.track_info = TrackInfoLoader(self)
+        self.track_info.ready.connect(self._on_track_info)
+        self.present_menu = show_plain_menu  # the main window swaps in the iOS-style menu
         self._measured_bit_depth: int = 0
         self._measured_bitrate_bps: int = 0
         self._default_art_pm = QPixmap()
@@ -436,6 +406,10 @@ class AudioOnlyView(QWidget):
         self.format_badge.hide()
         self.content_mode_pill = QPushButton("MUSIC AUDIO", self)
         self.content_mode_pill.hide()
+        self.brand_lbl = QLabel("", self)
+        self.brand_lbl.hide()
+        self.album_lbl = QLabel("", self)
+        self.album_lbl.hide()
 
         self._build_ui()
         self._install_mouse_filters()
@@ -452,419 +426,42 @@ class AudioOnlyView(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
+        outer.setSizeConstraint(QVBoxLayout.SizeConstraint.SetNoConstraint)  # we fit ourselves to the window
         self.mode_stack = QStackedWidget(self)
         outer.addWidget(self.mode_stack)
 
-        # ── PAGE 0: Desktop Now Playing Dashboard ─────────────────────────
         np_page = QWidget()
         root = QVBoxLayout(np_page)
         self._np_root_layout = root
-        root.setContentsMargins(SPACE_20, SPACE_20, SPACE_20, SPACE_20)
-        root.setSpacing(SPACE_20)
-
-        upper_row = QHBoxLayout()
-        upper_row.setSpacing(SPACE_20)
-
-        # ── 1. Left Glass Sidebar (78px collapsed default, radius 30) ──────
-        self.sidebar_frame = GlassPanel(material="regular", radius=RADIUS_PANEL_MD)
-        self.sidebar_frame.setObjectName("MusicSidebar")
-        self.sidebar_frame.setFixedWidth(78)
-        sb = QVBoxLayout(self.sidebar_frame)
-        sb.setContentsMargins(12, 14, 12, 14)
-        sb.setSpacing(6)
-        self._sidebar_lay = sb
-
-        self._brand_row = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self._brand_row.setSpacing(8)
-        self._brand_row.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.logo_tile = _LogoBadgeWidget(self.sidebar_frame)
-        # Keep hidden brand_lbl attribute for compatibility; player shows zero "RVL Music" text
-        self.brand_lbl = QLabel("")
-        self.brand_lbl.hide()
-        self._brand_spacer = QWidget(self.sidebar_frame)
-        self._brand_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._brand_spacer.setFixedHeight(1)
-        self._brand_spacer.hide()
-        self.btn_sidebar_toggle = GlassPillButton("", icon_name="menu", circle=True, icon_size=15)
-        self.btn_sidebar_toggle.setFixedSize(28, 28)
-        self.btn_sidebar_toggle.setToolTip("Collapse / Expand Sidebar")
-        self.btn_sidebar_toggle.clicked.connect(self._toggle_sidebar_manual)
-        self._brand_row.addWidget(self.logo_tile, 0, Qt.AlignmentFlag.AlignHCenter)
-        self._brand_row.addWidget(self._brand_spacer, 1)
-        self._brand_row.addWidget(self.btn_sidebar_toggle, 0, Qt.AlignmentFlag.AlignHCenter)
-        sb.addLayout(self._brand_row)
-        sb.addSpacing(4)
-
-        self._nav_buttons: list[tuple[str, GlassPillButton, str, str]] = []
-        nav_specs = [
-            ("now_playing", "Now Playing", "now_playing", lambda: self._set_focus_mode(False)),
-            ("songs", "All Songs", "songs", lambda: self.navigate_library_requested.emit("all")),
-            ("albums", "Albums", "albums", lambda: self.navigate_library_requested.emit("albums")),
-            ("artists", "Artists", "artists", lambda: self.navigate_library_requested.emit("artists")),
-            ("favorites", "Favourites", "heart", lambda: self.navigate_library_requested.emit("favorites")),
-            ("lyrics_focus", "Lyrics Focus", "lyrics", lambda: self._toggle_focus_mode()),
-            ("eq", "Equalizer", "sliders", lambda: self._select_right_tab(2)),
-            ("video", "Video", "video", lambda: self.content_mode_override_requested.emit("video")),
-        ]
-        for nav_key, full_lbl, ico_name, handler in nav_specs:
-            btn = GlassPillButton(full_lbl, icon_name=ico_name, icon_size=16)
-            btn.setCheckable(True)
-            btn.setChecked(nav_key == "now_playing")
-            btn.setFixedHeight(33)
-            btn.setFont(ui_font(13, QFont.Weight.Medium))
-            btn.setToolTip(full_lbl)
-            btn.clicked.connect(lambda _c=False, nk=nav_key, fn=handler: self._on_nav_clicked(nk, fn))
-            sb.addWidget(btn)
-            self._nav_buttons.append((nav_key, btn, full_lbl, ico_name))
-
-        sb.addStretch(1)
-
-        # Bottom Audio DSP card showing active preset + 10-bar gradient mini EQ
-        self.dsp_card = _ClickableDspCard(self.sidebar_frame)
-        self.dsp_card.clicked.connect(self.open_effects_requested.emit)
-        self.btn_effects_rail = self.dsp_card  # Backwards-compatible alias
-        dsp_lay = QVBoxLayout(self.dsp_card)
-        dsp_lay.setContentsMargins(10, 10, 10, 10)
-        dsp_lay.setSpacing(5)
-        self.lbl_dsp_hdr = QLabel("AUDIO DSP")
-        self.lbl_dsp_hdr.setFont(ui_font(10, QFont.Weight.Bold))
-        self.lbl_dsp_preset = QLabel("Clean Bass · V-Shape")
-        self.lbl_dsp_preset.setFont(ui_font(12, QFont.Weight.Bold))
-        self.lbl_dsp_preset.setWordWrap(True)
-        self.spectrum_bar = MiniSpectrumBar(bar_count=10, height_px=34, parent=self.dsp_card)
-        self.spectrum_bar.setMinimumHeight(34)
-        dsp_lay.addWidget(self.lbl_dsp_hdr)
-        dsp_lay.addWidget(self.lbl_dsp_preset)
-        dsp_lay.addWidget(self.spectrum_bar)
-        sb.addWidget(self.dsp_card)
-
-        self._apply_sidebar_collapse(True)
-
-        upper_row.addWidget(self.sidebar_frame, 0)
-
-        # ── Right workspace area: Floating Top Bar + Main Split ───────────
-        work_col = QVBoxLayout()
-        work_col.setSpacing(SPACE_20)
-
-        # 2. Floating Top Toolbar (no wrapping panel!)
-        top_bar = QHBoxLayout()
-        top_bar.setSpacing(SPACE_12)
-        self.search_capsule = _SearchCapsuleButton(self)
-        self.search_capsule.clicked.connect(self.open_command_palette_requested.emit)
-        self.btn_cmd_palette = self.search_capsule  # Alias
-
-        self.device_pill = GlassPillButton("Headphones", icon_name="headphones", icon_size=15)
-        self.device_pill.setFixedHeight(38)
-        self.device_pill.setFont(ui_font(12, QFont.Weight.DemiBold))
-        self.device_pill.setToolTip("Active audio output device / profile — click to configure")
-        self.device_pill.clicked.connect(self.output_device_requested.emit)
-
-        self.btn_add_folders = GlassPillButton("Folders", icon_name="folder", icon_size=15)
-        self.btn_add_folders.setFixedHeight(38)
-        self.btn_add_folders.setFont(ui_font(12, QFont.Weight.DemiBold))
-        self.btn_add_folders.setToolTip("Add Music Folders to Library / Queue")
-        self.btn_add_folders.clicked.connect(self.browse_folders_requested.emit)
-
-        self.btn_sleep = GlassPillButton("Sleep", icon_name="moon", icon_size=15)
-        self.btn_sleep.setFixedHeight(38)
-        self.btn_sleep.setFont(ui_font(12, QFont.Weight.DemiBold))
-        self.btn_sleep.setToolTip("Set Music Sleep Timer")
-        self.btn_sleep.clicked.connect(self.sleep_timer_requested.emit)
-
-        self.btn_mini_card = GlassPillButton("Mini", icon_name="mini_player", icon_size=15)
-        self.btn_mini_card.setFixedHeight(38)
-        self.btn_mini_card.setFont(ui_font(12, QFont.Weight.DemiBold))
-        self.btn_mini_card.setToolTip("Pop out translucent Mini Player (Ctrl+Shift+M)")
-        self.btn_mini_card.clicked.connect(self.toggle_mini_card_requested.emit)
-
-        top_bar.addWidget(self.search_capsule, 1)
-        top_bar.addStretch(1)
-        top_bar.addWidget(self.device_pill)
-        top_bar.addWidget(self.btn_add_folders)
-        top_bar.addWidget(self.btn_sleep)
-        top_bar.addWidget(self.btn_mini_card)
-        work_col.addLayout(top_bar)
-
-        # Split row: Center Now Playing Card + Right Segmented Panel
-        split_row = QHBoxLayout()
-        split_row.setSpacing(SPACE_20)
-
-        # ── 3. Center Now Playing Card (Reference Apple Music Layout) ────
-        self.hero_frame = GlassPanel(material="regular", radius=RADIUS_PANEL_LG)
-        self.hero_frame.setObjectName("MusicHeroPane")
-        hero = QVBoxLayout(self.hero_frame)
-        hero.setContentsMargins(SPACE_24, SPACE_16, SPACE_24, SPACE_16)
-        hero.setSpacing(8)
-
-        hero.addStretch(1)
-
-        # Hero Cover Artwork (rounded square with soft blurred glow, auto-scaled cleanly so zero text overlap)
-        self.hero_cover = HeroCoverWidget(size_px=180, margin_glow=12, parent=self.hero_frame)
-        self.hero_cover.style_toggled.connect(self.cover_style_changed.emit)
-        hero.addWidget(self.hero_cover, 0, Qt.AlignmentFlag.AlignHCenter)
-
-        # Meta Row (Reference Image #12: Left-aligned Title + Artists ONLY, Favourite toggle on right)
-        meta_row = QHBoxLayout()
-        meta_row.setContentsMargins(4, 2, 4, 0)
-        meta_row.setSpacing(12)
-
-        meta_txt = QVBoxLayout()
-        meta_txt.setSpacing(2)
-
-        self.title_lbl = QLabel("No Track Playing")
-        self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.title_lbl.setWordWrap(True)
-        self.title_lbl.setMaximumHeight(54)
-        self.title_lbl.setFont(ui_font(20, QFont.Weight.ExtraBold, tight_tracking=True))
-
-        self.artist_lbl = QLabel("")
-        self.artist_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.artist_lbl.setWordWrap(True)
-        self.artist_lbl.setMaximumHeight(36)
-        self.artist_lbl.setFont(ui_font(13, QFont.Weight.Medium))
-
-        # Hidden album_lbl alias (not shown visually on player per user request)
-        self.album_lbl = QLabel("")
-        self.album_lbl.hide()
-
-        meta_txt.addWidget(self.title_lbl)
-        meta_txt.addWidget(self.artist_lbl)
-
-        self.btn_fav = GlassPillButton("", icon_name="heart", circle=True, icon_size=16)
-        self.btn_fav.setCheckable(True)
-        self.btn_fav.setFixedSize(34, 34)
-        self.btn_fav.setToolTip("Toggle Favourite")
-        self.btn_fav.clicked.connect(self.favorite_toggled.emit)
-
-        meta_row.addLayout(meta_txt, 1)
-        meta_row.addWidget(self.btn_fav, 0, Qt.AlignmentFlag.AlignVCenter)
-        hero.addLayout(meta_row)
-
-        # Hidden legacy tier/channel chips kept only for test/caller compatibility
-        self.chip_tier = GlassPillButton("Lossless", parent=self.hero_frame)
-        self.chip_tier.hide()
-        self.chip_channels = GlassPillButton("Stereo", parent=self.hero_frame)
-        self.chip_channels.hide()
-
-        # Full-width Waveform Seekbar + Bottom Row [Elapsed | FLAC · BitDepth · kHz | Remaining]
-        self.waveform = WaveformSeekbar(self.hero_frame)
-        self.waveform.setFixedHeight(46)
-        self.waveform.seek_requested.connect(self.seek_requested.emit)
-        hero.addWidget(self.waveform)
-
-        time_row = QHBoxLayout()
-        time_row.setContentsMargins(2, 0, 2, 0)
-        time_row.setSpacing(10)
-        self.lbl_pos = QLabel("0:00")
-        self.lbl_pos.setFont(ui_font(12, QFont.Weight.Medium, tabular=True))
-        self.chip_spec = GlassPillButton("FLAC · 44.1 kHz")
-        self.chip_spec.setFixedHeight(22)
-        self.chip_spec.setFont(ui_font(11, QFont.Weight.Medium, tabular=True))
-        self.chip_spec.clicked.connect(lambda: self._select_right_tab(2))
-        self.lbl_dur = QLabel("-0:00")
-        self.lbl_dur.setFont(ui_font(12, QFont.Weight.Medium, tabular=True))
-        self.lbl_dur.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        time_row.addWidget(self.lbl_pos)
-        time_row.addStretch(1)
-        time_row.addWidget(self.chip_spec)
-        time_row.addStretch(1)
-        time_row.addWidget(self.lbl_dur)
-        hero.addLayout(time_row)
-
-        hero.addStretch(1)
-
-        # Transport capsule + separate Volume capsule
-        bottom_ctl = QHBoxLayout()
-        bottom_ctl.setSpacing(14)
-        bottom_ctl.addStretch(1)
-
-        self.transport_capsule = GlassPanel(material="clear", radius=RADIUS_PILL)
-        self.transport_capsule.setFixedHeight(68)
-        tc_lay = QHBoxLayout(self.transport_capsule)
-        tc_lay.setContentsMargins(12, 4, 12, 4)
-        tc_lay.setSpacing(10)
-
-        self.btn_shuffle = GlassPillButton("", icon_name="shuffle", circle=True, icon_size=16)
-        self.btn_shuffle.setCheckable(True)
-        self.btn_shuffle.setFixedSize(36, 36)
-        self.btn_shuffle.setToolTip("Shuffle")
-        self.btn_shuffle.toggled.connect(self.shuffle_toggled.emit)
-
-        self.btn_prev = GlassPillButton("", icon_name="prev", circle=True, icon_size=17)
-        self.btn_prev.setFixedSize(40, 40)
-        self.btn_prev.setToolTip("Previous Track (P)")
-        self.btn_prev.clicked.connect(self.prev_requested.emit)
-
-        self.btn_play = _LiquidPlayPauseButton(self.transport_capsule)
-        self.btn_play.clicked.connect(self.play_pause_requested.emit)
-
-        self.btn_next = GlassPillButton("", icon_name="next", circle=True, icon_size=17)
-        self.btn_next.setFixedSize(40, 40)
-        self.btn_next.setToolTip("Next Track (N)")
-        self.btn_next.clicked.connect(self.next_requested.emit)
-
-        self.btn_repeat = GlassPillButton("", icon_name="repeat", circle=True, icon_size=16)
-        self.btn_repeat.setFixedSize(36, 36)
-        self.btn_repeat.setToolTip("Cycle Repeat Mode (Off / All / One)")
-        self.btn_repeat.clicked.connect(self.repeat_cycled.emit)
-
-        tc_lay.addWidget(self.btn_shuffle)
-        tc_lay.addWidget(self.btn_prev)
-        tc_lay.addWidget(self.btn_play)
-        tc_lay.addWidget(self.btn_next)
-        tc_lay.addWidget(self.btn_repeat)
-
-        self.volume_capsule = GlassPanel(material="clear", radius=RADIUS_PILL)
-        self.volume_capsule.setFixedHeight(50)
-        vc_lay = QHBoxLayout(self.volume_capsule)
-        vc_lay.setContentsMargins(12, 6, 14, 6)
-        vc_lay.setSpacing(8)
-
-        self.btn_mute = GlassPillButton("", icon_name="volume", circle=True, icon_size=16)
-        self.btn_mute.setFixedSize(32, 32)
-        self.btn_mute.setToolTip("Mute (M)")
-        self.btn_mute.clicked.connect(self.mute_toggled.emit)
-
-        self.vol_slider = GlassVolumeSlider(self.volume_capsule)
-        self.vol_slider.setFixedWidth(104)
-        self.vol_slider.valueChanged.connect(self._on_vol_slider)
-
-        self.lbl_vol = QLabel("100%")
-        self.lbl_vol.setFixedWidth(38)
-        self.lbl_vol.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.lbl_vol.setFont(ui_font(12, QFont.Weight.DemiBold, tabular=True))
-
-        vc_lay.addWidget(self.btn_mute)
-        vc_lay.addWidget(self.vol_slider)
-        vc_lay.addWidget(self.lbl_vol)
-
-        bottom_ctl.addWidget(self.transport_capsule)
-        bottom_ctl.addWidget(self.volume_capsule, 0, Qt.AlignmentFlag.AlignVCenter)
-        bottom_ctl.addStretch(1)
-        hero.addLayout(bottom_ctl)
-
-        split_row.addWidget(self.hero_frame, 3)
-
-        # ── 4. Right Panel (360-400px, glass-regular, radius 30) ──────────
-        self.right_drawer = GlassPanel(material="regular", radius=RADIUS_PANEL_MD)
-        self.right_drawer.setObjectName("MusicRightDrawer")
-        self.right_drawer.setMinimumWidth(250)
-        self.right_drawer.setMaximumWidth(405)
-        rd = QVBoxLayout(self.right_drawer)
-        rd.setContentsMargins(SPACE_16, SPACE_16, SPACE_16, SPACE_16)
-        rd.setSpacing(10)
-
-        self.seg_ctrl = GlassSegmentedControl(("Lyrics", "Up Next", "EQ"), self.right_drawer)
-        self.seg_ctrl.current_changed.connect(lambda i: self._select_right_tab(i, emit_signal=True))
-        rd.addWidget(self.seg_ctrl)
-
-        self.right_tabs = QStackedWidget()
-        rd.addWidget(self.right_tabs, 1)
-
-        # Page 0: Kinetic Duet Time-Synced Lyrics
-        self.lyrics_widget = SyncedLyricsWidget(immersive=False, parent=self.right_drawer)
-        self.lyrics_widget.seek_requested.connect(self.seek_requested.emit)
-        self.lyrics_widget.sync_offset_changed.connect(self.lyrics_offset_changed.emit)
-        self.right_tabs.addWidget(self.lyrics_widget)
-
-        # Page 1: Interactive Up Next Queue (line icons only)
-        q_page = QWidget()
-        qp_lay = QVBoxLayout(q_page)
-        qp_lay.setContentsMargins(0, 4, 0, 0)
-        qp_lay.setSpacing(8)
-        q_hdr = QHBoxLayout()
-        q_hdr.setSpacing(6)
-        self.btn_q_add = GlassPillButton("Add Folders", icon_name="folder", icon_size=14)
-        self.btn_q_add.setFixedHeight(30)
-        self.btn_q_add.setFont(ui_font(11, QFont.Weight.DemiBold))
-        self.btn_q_up = GlassPillButton("", icon_name="up", circle=True, icon_size=14)
-        self.btn_q_up.setFixedSize(28, 28)
-        self.btn_q_down = GlassPillButton("", icon_name="down", circle=True, icon_size=14)
-        self.btn_q_down.setFixedSize(28, 28)
-        self.btn_q_rem = GlassPillButton("", icon_name="close", circle=True, icon_size=14)
-        self.btn_q_rem.setFixedSize(28, 28)
-
-        self.btn_q_add.clicked.connect(self.browse_folders_requested.emit)
-        self.btn_q_up.clicked.connect(lambda: self._move_selected_queue(-1))
-        self.btn_q_down.clicked.connect(lambda: self._move_selected_queue(1))
-        self.btn_q_rem.clicked.connect(self._remove_selected_queue)
-        q_hdr.addWidget(self.btn_q_add)
-        q_hdr.addStretch(1)
-        q_hdr.addWidget(self.btn_q_up)
-        q_hdr.addWidget(self.btn_q_down)
-        q_hdr.addWidget(self.btn_q_rem)
-        qp_lay.addLayout(q_hdr)
-
-        self.queue_list = QListWidget()
-        self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.queue_list.itemDoubleClicked.connect(self._on_queue_item_dbl_clicked)
-        qp_lay.addWidget(self.queue_list, 1)
-        self.right_tabs.addWidget(q_page)
-
-        # Page 2: Quick EQ Preset Switcher
-        eq_page = QWidget()
-        ep_lay = QVBoxLayout(eq_page)
-        ep_lay.setContentsMargins(0, 4, 0, 0)
-        ep_lay.setSpacing(6)
-        self.lbl_eq_info = QLabel("Clean 20-Band Presets (Auto Preamp Guarded)")
-        self.lbl_eq_info.setWordWrap(True)
-        self.lbl_eq_info.setFont(ui_font(11, QFont.Weight.Medium))
-        ep_lay.addWidget(self.lbl_eq_info)
-
-        self._eq_buttons: dict[str, QPushButton] = {}
-        for preset_name, subtitle in _QUICK_EQ_PRESETS:
-            b = QPushButton(f"{preset_name}\n{subtitle}")
-            b.setCheckable(True)
-            b.setFont(ui_font(11, QFont.Weight.Medium))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda _c=False, pn=preset_name: self.switch_eq_preset_requested.emit(pn))
-            ep_lay.addWidget(b)
-            self._eq_buttons[preset_name] = b
-        ep_lay.addStretch(1)
-
-        self.btn_full_eq = GlassPillButton("Audio Effects & EQ Studio", icon_name="sliders", primary=True, icon_size=15)
-        self.btn_full_eq.setFixedHeight(36)
-        self.btn_full_eq.setFont(ui_font(12, QFont.Weight.DemiBold))
-        self.btn_full_eq.clicked.connect(self.open_effects_requested.emit)
-        self.btn_eq = self.btn_full_eq
-        ep_lay.addWidget(self.btn_full_eq)
-        self.right_tabs.addWidget(eq_page)
-
-        split_row.addWidget(self.right_drawer, 2)
-        work_col.addLayout(split_row, 1)
-        upper_row.addLayout(work_col, 1)
-        root.addLayout(upper_row, 1)
-
-        # ── 5. Full-Width Bottom UP NEXT Dock (glass-regular, radius 26) ───
-        self.carousel_frame = GlassPanel(material="regular", radius=RADIUS_PANEL_SM)
-        self.carousel_frame.setFixedHeight(78)
-        c_lay = QHBoxLayout(self.carousel_frame)
-        c_lay.setContentsMargins(SPACE_16, 8, SPACE_16, 8)
-        c_lay.setSpacing(14)
-
-        self.lbl_up_next = QLabel("UP NEXT")
-        self.lbl_up_next.setFont(ui_font(11, QFont.Weight.Bold))
-        c_lay.addWidget(self.lbl_up_next)
-
-        self.carousel_scroll = QScrollArea()
-        self.carousel_scroll.setWidgetResizable(True)
-        self.carousel_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.carousel_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.carousel_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-        self.carousel_container = QWidget()
-        self.carousel_container.setStyleSheet("background: transparent;")
-        self.carousel_cards_lay = QHBoxLayout(self.carousel_container)
-        self.carousel_cards_lay.setContentsMargins(0, 0, 0, 0)
-        self.carousel_cards_lay.setSpacing(10)
-        self.carousel_cards_lay.addStretch(1)
-        self.carousel_scroll.setWidget(self.carousel_container)
-        c_lay.addWidget(self.carousel_scroll, 1)
-        root.addWidget(self.carousel_frame, 0)
-
+        root.setContentsMargins(SPACE_12, SPACE_12, SPACE_12, SPACE_12)
+        root.setSpacing(SPACE_12)
+        body = QHBoxLayout()
+        body.setSpacing(SPACE_12)
+        body.addWidget(self._build_sidebar(), 0)
+        work = QVBoxLayout()
+        work.setSpacing(SPACE_12)
+        work.addLayout(self._build_top_bar())
+        self.center_stack = QStackedWidget()
+        split_page = QWidget()
+        split = QHBoxLayout(split_page)
+        split.setContentsMargins(0, 0, 0, 0)
+        split.setSpacing(SPACE_12)
+        split.addWidget(self._build_hero(), 1)
+        split.addWidget(self._build_right_panel(), 0)
+        self.center_stack.addWidget(split_page)
+        self.browse_frame = GlassPanel(material="regular", radius=_PANEL_RADIUS)
+        bl = QVBoxLayout(self.browse_frame)
+        bl.setContentsMargins(SPACE_16, SPACE_12, SPACE_12, SPACE_12)
+        self.browse_page = MusicBrowsePage(self.track_info, self.browse_frame)
+        bl.addWidget(self.browse_page)
+        self.center_stack.addWidget(self.browse_frame)
+        work.addWidget(self.center_stack, 1)
+        body.addLayout(work, 1)
+        root.addLayout(body, 1)
+        root.addWidget(self._build_player_bar(), 0)
         self.mode_stack.addWidget(np_page)
 
-        # ── PAGE 1: Immersive Full-Window Lyrics Focus View ───────────────
+        # Full-window lyrics
         self.lyrics_focus_view = ImmersiveLyricsFocusView(self)
         self.lyrics_focus_view.play_pause_requested.connect(self.play_pause_requested.emit)
         self.lyrics_focus_view.prev_requested.connect(self.prev_requested.emit)
@@ -872,9 +469,349 @@ class AudioOnlyView(QWidget):
         self.lyrics_focus_view.seek_requested.connect(self.seek_requested.emit)
         self.lyrics_focus_view.sync_offset_changed.connect(self.lyrics_offset_changed.emit)
         self.lyrics_focus_view.exit_requested.connect(lambda: self._set_focus_mode(False))
+        for wb in (self.window_buttons, self.lyrics_focus_view.window_buttons):
+            wb.minimize_requested.connect(self.minimize_requested.emit)
+            wb.fullscreen_requested.connect(self.fullscreen_requested.emit)
+            wb.close_requested.connect(self.close_requested.emit)
         self.mode_stack.addWidget(self.lyrics_focus_view)
 
         self._select_right_tab(0, emit_signal=False)
+        self._update_queue_buttons()
+        self._sync_bar_track()
+
+    def _build_sidebar(self) -> QWidget:
+        self.sidebar_frame = GlassPanel(material="regular", radius=_PANEL_RADIUS)
+        self.sidebar_frame.setObjectName("MusicSidebar")
+        sb = QVBoxLayout(self.sidebar_frame)
+        sb.setContentsMargins(10, 12, 10, 10)
+        sb.setSpacing(3)
+        self._sidebar_lay = sb
+        self.logo_tile = _LogoBadgeWidget(self.sidebar_frame)
+        self.btn_sidebar_toggle = GlassPillButton("", icon_name="menu", circle=True, flat=True, icon_size=17)
+        self.btn_sidebar_toggle.setFixedSize(36, 34)
+        self.btn_sidebar_toggle.clicked.connect(self._toggle_sidebar_manual)
+        sb.addWidget(self.logo_tile, 0, Qt.AlignmentFlag.AlignHCenter)
+        sb.addWidget(self.btn_sidebar_toggle, 0, Qt.AlignmentFlag.AlignHCenter)
+        sb.addSpacing(4)
+
+        self._nav_buttons: list[tuple[str, GlassPillButton, str, str]] = []
+        for key, label, icon, handler in (
+            ("now_playing", "Now Playing", "now_playing", self.show_now_playing),
+            ("songs", "Songs", "songs", lambda: self.show_library("all")),
+            ("albums", "Albums", "albums", lambda: self.show_library("albums")),
+            ("artists", "Artists", "artists", lambda: self.show_library("artists")),
+            ("favorites", "Favourites", "heart", lambda: self.show_library("favorites")),
+            ("lyrics_focus", "Full-Screen Lyrics", "lyrics", self._toggle_focus_mode),
+            ("eq", "Equalizer", "sliders", lambda: self._select_right_tab(2)),
+            ("video", "Video Library", "video", lambda: self.content_mode_override_requested.emit("video")),
+        ):
+            btn = GlassPillButton(label, icon_name=icon, flat=True, icon_size=17)
+            btn.setCheckable(True)
+            btn.setFixedHeight(36)
+            btn.setFont(ui_font(13, QFont.Weight.Medium))
+            btn.setToolTip(label)
+            btn.clicked.connect(lambda _c=False, fn=handler: (fn(), self._sync_nav()))
+            sb.addWidget(btn)
+            self._nav_buttons.append((key, btn, label, icon))
+        sb.addStretch(1)
+
+        self.dsp_card = _ClickableDspCard(self.sidebar_frame)
+        self.dsp_card.clicked.connect(self.open_effects_requested.emit)
+        self.btn_effects_rail = self.dsp_card  # Backwards-compatible alias
+        dl = QVBoxLayout(self.dsp_card)
+        dl.setContentsMargins(12, 10, 12, 10)
+        dl.setSpacing(4)
+        self.lbl_dsp_hdr = QLabel("Sound")
+        self.lbl_dsp_hdr.setFont(ui_font(11, QFont.Weight.Medium))
+        self.lbl_dsp_preset = ElidedLabel("Flat", max_lines=2)
+        self.lbl_dsp_preset.setFont(ui_font(12, QFont.Weight.DemiBold))
+        self.eq_curve = EqCurveView(height_px=44, parent=self.dsp_card)
+        for w in (self.lbl_dsp_hdr, self.lbl_dsp_preset, self.eq_curve):
+            dl.addWidget(w)
+        sb.addWidget(self.dsp_card)
+        return self.sidebar_frame
+
+    def _build_top_bar(self) -> QHBoxLayout:
+        bar = QHBoxLayout()
+        bar.setSpacing(SPACE_8)
+        self.search_capsule = _SearchCapsuleButton(self)
+        self.search_capsule.clicked.connect(self.open_command_palette_requested.emit)
+        self.btn_cmd_palette = self.search_capsule  # Alias
+
+        def pill(text: str, icon: str, tip: str, sig) -> GlassPillButton:
+            b = GlassPillButton(text, icon_name=icon, icon_size=15)
+            b.setFixedHeight(36)
+            b.setFont(ui_font(12, QFont.Weight.DemiBold))
+            b.setToolTip(tip)
+            b.clicked.connect(sig.emit)
+            return b
+
+        self.device_pill = pill("System Default", "speaker", "Choose where the sound plays", self.output_device_requested)
+        self.btn_open = pill("Open", "folder", "Open and play a song, a video or a folder", self.open_menu_requested)
+        self.btn_sleep = pill("Sleep", "moon", "Stop the music after a while", self.sleep_timer_requested)
+        self.btn_mini_card = pill("Mini", "mini_player", "Open the mini player (Ctrl+Shift+M)", self.toggle_mini_card_requested)
+        self.btn_home = pill("Home", "home", "Leave the music player. The song keeps playing.", self.home_requested)
+        self.btn_more = GlassPillButton("", icon_name="more", circle=True, icon_size=16)
+        self.btn_more.setFixedSize(36, 36)
+        self.btn_more.setToolTip("All RVL menus (Alt)")
+        self.btn_more.clicked.connect(self.more_menu_requested.emit)
+        self.window_buttons = WindowButtons()
+        bar.addWidget(self.btn_home)
+        bar.addWidget(self.search_capsule, 3)
+        bar.addStretch(1)
+        for b in (self.btn_open, self.device_pill, self.btn_sleep, self.btn_mini_card, self.btn_more, self.window_buttons):
+            bar.addWidget(b)
+        return bar
+
+    def _build_hero(self) -> QWidget:
+        self.hero_frame = GlassPanel(material="regular", radius=_PANEL_RADIUS)
+        self.hero_frame.setObjectName("MusicHeroPane")
+        outer = QVBoxLayout(self.hero_frame)
+        outer.setContentsMargins(SPACE_16, SPACE_12, SPACE_16, SPACE_12)
+        outer.setSpacing(SPACE_8)
+        outer.addStretch(1)
+        self.hero_cover = HeroCoverWidget(size_px=180, margin_glow=12, parent=self.hero_frame)
+        self.hero_cover.style_toggled.connect(self.cover_style_changed.emit)
+        outer.addWidget(self.hero_cover, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        def centred(row: QHBoxLayout) -> QHBoxLayout:
+            wrap = QHBoxLayout()
+            wrap.addStretch(1)
+            wrap.addLayout(row)
+            wrap.addStretch(1)
+            return wrap
+
+        meta = QHBoxLayout()
+        meta.setSpacing(12)
+        txt = QVBoxLayout()
+        txt.setSpacing(2)
+        self.title_lbl = ElidedLabel("No Track Playing", max_lines=2)
+        self.title_lbl.setFont(ui_font(20, QFont.Weight.ExtraBold, tight_tracking=True))
+        self.artist_lbl = ElidedLabel("")
+        self.artist_lbl.setFont(ui_font(13, QFont.Weight.Medium))
+        txt.addWidget(self.title_lbl)
+        txt.addWidget(self.artist_lbl)
+        self.btn_fav = GlassPillButton("", icon_name="heart", circle=True, flat=True, icon_size=19)
+        self.btn_fav.setCheckable(True)
+        self.btn_fav.setFixedSize(38, 38)
+        self.btn_fav.setToolTip("Add to Favourites")
+        self.btn_fav.clicked.connect(self.favorite_toggled.emit)
+        meta.addLayout(txt, 1)
+        meta.addWidget(self.btn_fav, 0, Qt.AlignmentFlag.AlignVCenter)
+        outer.addLayout(centred(meta))
+
+        # Hidden tier/channel chips kept for callers
+        self.chip_tier = GlassPillButton("Lossless", parent=self.hero_frame)
+        self.chip_tier.hide()
+        self.chip_channels = GlassPillButton("Stereo", parent=self.hero_frame)
+        self.chip_channels.hide()
+
+        self.hero_seek = GlowSeekbar(self.hero_frame)
+        self.hero_seek.seek_requested.connect(self.seek_requested.emit)
+        outer.addWidget(self.hero_seek, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        times = QHBoxLayout()
+        self.lbl_pos = QLabel("0:00")
+        self.lbl_pos.setFont(ui_font(12, QFont.Weight.Medium, tabular=True))
+        self.chip_spec = GlassPillButton("FLAC · 44.1 kHz", flat=True)
+        self.chip_spec.setFixedHeight(24)
+        self.chip_spec.setFont(ui_font(11, QFont.Weight.Medium, tabular=True))
+        self.chip_spec.setToolTip("See how this song reaches your headphones or speakers")
+        self.chip_spec.clicked.connect(self.sound_details_requested.emit)
+        self.lbl_dur = QLabel("-0:00")
+        self.lbl_dur.setFont(ui_font(12, QFont.Weight.Medium, tabular=True))
+        self.lbl_dur.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        for w in (self.lbl_pos, self.lbl_dur):
+            w.setFixedWidth(64)
+        times.addWidget(self.lbl_pos)
+        times.addStretch(1)
+        times.addWidget(self.chip_spec)
+        times.addStretch(1)
+        times.addWidget(self.lbl_dur)
+        self._times_holder = QWidget()
+        times.setContentsMargins(0, 0, 0, 0)
+        self._times_holder.setLayout(times)
+        outer.addWidget(self._times_holder, 0, Qt.AlignmentFlag.AlignHCenter)
+        outer.addStretch(1)
+        return self.hero_frame
+
+    def _build_right_panel(self) -> QWidget:
+        self.right_drawer = GlassPanel(material="regular", radius=_PANEL_RADIUS)
+        self.right_drawer.setObjectName("MusicRightDrawer")
+        rd = QVBoxLayout(self.right_drawer)
+        rd.setContentsMargins(SPACE_12, SPACE_12, SPACE_12, SPACE_12)
+        rd.setSpacing(SPACE_8)
+        self.seg_ctrl = GlassSegmentedControl(("Lyrics", "Up Next", "EQ"), self.right_drawer)
+        self.seg_ctrl.current_changed.connect(lambda i: self._select_right_tab(i, emit_signal=True))
+        rd.addWidget(self.seg_ctrl)
+        self.right_tabs = QStackedWidget()
+        rd.addWidget(self.right_tabs, 1)
+
+        self.lyrics_widget = SyncedLyricsWidget(immersive=False, parent=self.right_drawer)
+        self.lyrics_widget.seek_requested.connect(self.seek_requested.emit)
+        self.lyrics_widget.sync_offset_changed.connect(self.lyrics_offset_changed.emit)
+        self.right_tabs.addWidget(self.lyrics_widget)
+
+        q_page = QWidget()
+        ql = QVBoxLayout(q_page)
+        ql.setContentsMargins(0, 0, 0, 0)
+        ql.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(2)
+        self.lbl_queue = QLabel("No songs")
+        self.lbl_queue.setFont(ui_font(11, QFont.Weight.Medium))
+        head.addWidget(self.lbl_queue)
+        head.addStretch(1)
+
+        def tool(icon: str, tip: str, fn) -> GlassPillButton:
+            b = GlassPillButton("", icon_name=icon, circle=True, flat=True, icon_size=15)
+            b.setFixedSize(30, 30)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            head.addWidget(b)
+            return b
+
+        self.btn_q_add = tool("folder", "Add songs or folders", self.browse_folders_requested.emit)
+        self.btn_q_up = tool("up", "Move the selected songs up", lambda: self._move_selected_queue(-1))
+        self.btn_q_down = tool("down", "Move the selected songs down", lambda: self._move_selected_queue(1))
+        self.btn_q_rem = tool("close", "Remove the selected songs (Delete)", self._remove_selected_queue)
+        ql.addLayout(head)
+        self.queue_list = TrackListView(self.track_info, reorder=True)
+        self.queue_list.play_row.connect(self.queue_item_activated.emit)
+        self.queue_list.delete_pressed.connect(self._remove_selected_queue)
+        self.queue_list.row_dropped.connect(self._on_queue_row_dropped)
+        self.queue_list.menu_requested.connect(self._show_queue_menu)
+        self.queue_list.selectionModel().selectionChanged.connect(lambda *_: self._update_queue_buttons())
+        ql.addWidget(self.queue_list, 1)
+        self.right_tabs.addWidget(q_page)
+
+        eq_page = QWidget()
+        el = QVBoxLayout(eq_page)
+        el.setContentsMargins(0, 0, 0, 0)
+        el.setSpacing(SPACE_8)
+        self.lbl_eq_info = ElidedLabel("Sound presets")
+        self.lbl_eq_info.setFont(ui_font(11, QFont.Weight.Medium))
+        el.addWidget(self.lbl_eq_info)
+        self.eq_graph = EqCurveView(height_px=112, labels=True)
+        self.eq_graph.setToolTip("How much each part of the sound is raised or lowered right now")
+        el.addWidget(self.eq_graph)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }")
+        holder = QWidget()
+        pl = QVBoxLayout(holder)
+        pl.setContentsMargins(0, 0, 4, 0)
+        pl.setSpacing(6)
+        self._eq_buttons: dict[str, QPushButton] = {}
+        for preset_name, subtitle in _QUICK_EQ_PRESETS:
+            # "&&": Qt reads a single "&" as a shortcut mark and hides it
+            b = QPushButton(f"{preset_name}\n{subtitle}".replace("&", "&&"))
+            b.setCheckable(True)
+            b.setFont(ui_font(11, QFont.Weight.Medium))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            b.setToolTip(subtitle)
+            b.clicked.connect(lambda _c=False, pn=preset_name: self._on_eq_clicked(pn))
+            pl.addWidget(b)
+            self._eq_buttons[preset_name] = b
+        pl.addStretch(1)
+        scroll.setWidget(holder)
+        el.addWidget(scroll, 1)
+        self.btn_full_eq = GlassPillButton("All Audio Effects", icon_name="sliders", icon_size=15)
+        self.btn_full_eq.setFixedHeight(36)
+        self.btn_full_eq.setFont(ui_font(12, QFont.Weight.DemiBold))
+        self.btn_full_eq.clicked.connect(self.open_effects_requested.emit)
+        self.btn_eq = self.btn_full_eq
+        el.addWidget(self.btn_full_eq)
+        self.right_tabs.addWidget(eq_page)
+        return self.right_drawer
+
+    def _build_player_bar(self) -> QWidget:
+        self.player_bar = GlassPanel(material="regular", radius=_PANEL_RADIUS)
+        self.player_bar.setObjectName("MusicPlayerBar")
+        lay = QVBoxLayout(self.player_bar)
+        lay.setContentsMargins(SPACE_12, SPACE_8, SPACE_12, SPACE_8)
+        lay.setSpacing(4)
+
+        # Seek line: only while browsing, because Now Playing has its own large one
+        self.seek_row = QWidget()
+        sl = QHBoxLayout(self.seek_row)
+        sl.setContentsMargins(4, 0, 4, 0)
+        sl.setSpacing(10)
+        self.bar_pos = QLabel("0:00")
+        self.bar_dur = QLabel("0:00")
+        for w in (self.bar_pos, self.bar_dur):
+            w.setFont(ui_font(11, QFont.Weight.Medium, tabular=True))
+        self.bar_seek = SlimSeekbar()
+        self.bar_seek.seek_requested.connect(self.seek_requested.emit)
+        sl.addWidget(self.bar_pos)
+        sl.addWidget(self.bar_seek, 1)
+        sl.addWidget(self.bar_dur)
+        self.seek_row.hide()
+        lay.addWidget(self.seek_row)
+
+        row = QHBoxLayout()
+        row.setSpacing(SPACE_12)
+        left = QWidget()
+        ll = QHBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        self.bar_track = _BarTrack()
+        self.bar_track.clicked.connect(self._on_bar_track_clicked)
+        ll.addWidget(self.bar_track, 1)
+
+        self.transport_capsule = QWidget()
+        tl = QHBoxLayout(self.transport_capsule)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(SPACE_8)
+
+        def icon_btn(icon: str, tip: str, size: int = 38, icon_px: int = 17) -> GlassPillButton:
+            b = GlassPillButton("", icon_name=icon, circle=True, flat=True, icon_size=icon_px)
+            b.setFixedSize(size, size)
+            b.setToolTip(tip)
+            return b
+
+        self.btn_shuffle = icon_btn("shuffle", "Shuffle")
+        self.btn_shuffle.setCheckable(True)
+        self.btn_shuffle.toggled.connect(self.shuffle_toggled.emit)
+        self.btn_prev = icon_btn("prev", "Previous Track (P)", 42, 20)
+        self.btn_prev.clicked.connect(self.prev_requested.emit)
+        self.btn_play = _LiquidPlayPauseButton(self.transport_capsule)
+        self.btn_play.setToolTip("Play / Pause (Space)")
+        self.btn_play.clicked.connect(self.play_pause_requested.emit)
+        self.btn_next = icon_btn("next", "Next Track (N)", 42, 20)
+        self.btn_next.clicked.connect(self.next_requested.emit)
+        self.btn_repeat = icon_btn("repeat", "Repeat: Off")
+        self.btn_repeat.clicked.connect(self.repeat_cycled.emit)
+        for b in (self.btn_shuffle, self.btn_prev, self.btn_play, self.btn_next, self.btn_repeat):
+            tl.addWidget(b)
+
+        self.volume_capsule = QWidget()
+        vl = QHBoxLayout(self.volume_capsule)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(4)
+        vl.addStretch(1)
+        self.btn_mute = icon_btn("volume", "Mute (M)", 36)
+        self.btn_mute.clicked.connect(self.mute_toggled.emit)
+        self.vol_slider = GlassVolumeSlider(self.volume_capsule)
+        self.vol_slider.setToolTip("Volume. The mark is 100%; past it RVL boosts the sound.")
+        self.vol_slider.valueChanged.connect(self._on_vol_slider)
+        self.lbl_vol = QLabel("100%")
+        self.lbl_vol.setFixedWidth(40)
+        self.lbl_vol.setFont(ui_font(12, QFont.Weight.DemiBold, tabular=True))
+        self.btn_panel = icon_btn("lyrics", "Show or hide lyrics, queue and EQ", 36)
+        self.btn_panel.setCheckable(True)
+        self.btn_panel.clicked.connect(self._toggle_panel)
+        for w in (self.btn_mute, self.vol_slider, self.lbl_vol, self.btn_panel):
+            vl.addWidget(w)
+        for w in (left, self.volume_capsule):
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row.addWidget(left, 1)
+        row.addWidget(self.transport_capsule, 0)
+        row.addWidget(self.volume_capsule, 1)
+        lay.addLayout(row)
+        return self.player_bar
 
     def _install_mouse_filters(self) -> None:
         for w in (
@@ -882,12 +819,12 @@ class AudioOnlyView(QWidget):
             self.sidebar_frame,
             self.hero_frame,
             self.right_drawer,
-            self.carousel_frame,
+            self.player_bar,
+            self.browse_frame,
             self.hero_cover,
             self.title_lbl,
             self.artist_lbl,
-            self.album_lbl,
-            self.waveform,
+            self.hero_seek,
             self.lyrics_widget,
             self.lyrics_focus_view,
         ):
@@ -910,17 +847,89 @@ class AudioOnlyView(QWidget):
     def minimumSizeHint(self) -> QSize:
         return QSize(720, 440)
 
+    def set_top_clearance(self, px: int) -> None:
+        """Keep clear of the floating menu bar."""
+        self._top_clearance = max(0, int(px))
+        self._np_root_layout.setContentsMargins(SPACE_12, SPACE_12 + self._top_clearance, SPACE_12, SPACE_12)
+        if self.isVisible():
+            QTimer.singleShot(0, self._sync_responsive_geometry)
+
+    def set_fullscreen(self, on: bool) -> None:
+        for wb in (self.window_buttons, self.lyrics_focus_view.window_buttons):
+            wb.set_fullscreen(on)
+
     def _sync_responsive_geometry(self) -> None:
+        w, h = self.width(), self.height()
         self.backdrop.setGeometry(self.rect())
         self.backdrop.lower()
+        side = 210 if not self._sidebar_user_collapsed else 60
+        work_w = w - side - SPACE_12 * 3
+        browsing = self.center_stack.currentIndex() == 1
+        self._narrow = work_w < 700
 
-        auto_collapse = self.width() < 1020
-        self._apply_sidebar_collapse(self._sidebar_user_collapsed or auto_collapse)
-        self.right_drawer.setVisible(self.width() >= 760)
+        # Sidebar: drop the logo and the sound card before the menu itself runs out of room
+        bar_h = 66 + (20 if browsing else 0)
+        side_h = h - bar_h - SPACE_12 * 3 - self._top_clearance
+        nav_h = 24 + 38 + 39 * len(self._nav_buttons)
+        self.logo_tile.setVisible(side_h > nav_h + 40)
+        self.lbl_dsp_preset.setFixedHeight(self.lbl_dsp_preset.height_for(210 - 20 - 24))
+        self.dsp_card.setVisible(not self._sidebar_user_collapsed and side_h > nav_h + 40 + 124)
 
-        hero_h = self.hero_frame.height() if self.hero_frame.height() > 140 else max(380, self.height() - 180)
-        art_px = max(122, min(276, int(hero_h - 305)))
-        self.hero_cover.set_display_size(art_px)
+        # Top bar: names while there is room, icons otherwise
+        roomy = work_w >= 980
+        for btn, text in (
+            (self.btn_home, "Home"),
+            (self.btn_open, "Open"),
+            (self.device_pill, self._device_label),
+            (self.btn_sleep, self._sleep_label or "Sleep"),
+            (self.btn_mini_card, "Mini"),
+        ):
+            show = text if roomy or (btn is self.btn_sleep and self._sleep_label) else ""
+            if btn.text() != show:
+                btn.setText(show)
+                btn.updateGeometry()
+        self.search_capsule.kbd.setVisible(work_w >= 560)
+
+        # Cover and panel side by side, or one at a time when it is narrow
+        panel_on = self._panel_front if self._narrow else self._panel_shown
+        if self._narrow:
+            self.right_drawer.setMinimumWidth(0)
+            self.right_drawer.setMaximumWidth(16777215)
+            panel_w = 0
+        else:
+            panel_w = max(300, min(430, int(work_w * 0.38)))
+            self.right_drawer.setFixedWidth(panel_w)
+        self.right_drawer.setVisible(panel_on)
+        self.hero_frame.setVisible(not (self._narrow and panel_on))
+        self.btn_panel.setVisible(not browsing)
+        self.btn_panel.setChecked(panel_on)
+        self.seek_row.setVisible(browsing)
+
+        # Volume takes what is left of its third of the bar
+        side_w = (w - SPACE_12 * 6 - 258) // 2
+        show_pct = side_w >= 260
+        self.lbl_vol.setVisible(show_pct)
+        fixed = 36 + 8 + (44 if show_pct else 0) + (0 if browsing else 40)
+        self.vol_slider.setFixedWidth(max(70, min(170, side_w - fixed)))
+
+        # Cover: as large as the height and width allow, with nothing overlapping
+        hero_w = work_w - (panel_w + SPACE_12 if panel_on and not self._narrow else 0) - SPACE_16 * 2
+        hero_h = side_h - 36 - SPACE_12 - SPACE_12 * 2
+        hero_w -= 2 * int(self.hero_seek._PAD)  # the seek bar's glow needs a little room at both ends
+        col_w = max(200, min(hero_w, 560))
+        text_w = col_w - 50
+        self.title_lbl.set_max_lines(2 if hero_h > 330 else 1)
+        title_h = self.title_lbl.height_for(text_w)
+        artist_h = self.artist_lbl.sizeHint().height()
+        art = min(hero_h - title_h - artist_h - 2 - self.hero_seek.height() - 24 - SPACE_8 * 5 - 24, hero_w - 24, 420)
+        self.hero_cover.setVisible(art >= 96)
+        if art >= 96:
+            self.hero_cover.set_display_size(art)
+            col_w = min(hero_w, max(col_w, art))
+        self.title_lbl.setFixedSize(col_w - 50, title_h)
+        self.artist_lbl.setFixedSize(col_w - 50, artist_h)
+        self.hero_seek.setFixedWidth(col_w + 2 * int(self.hero_seek._PAD))  # the line itself lines up with the text
+        self._times_holder.setFixedWidth(col_w)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -955,110 +964,61 @@ class AudioOnlyView(QWidget):
             reduce_transparency=self._reduce_transparency,
             reduce_motion=self._reduce_motion,
         )
+        if (pal, self._album_accent) == self._styled_for:
+            return pal
+        self._styled_for = (pal, self._album_accent)
         self._liquid_palette = pal
         self._palette = (pal.canvas_base, pal.blobs[1], pal.accent)
 
         self.backdrop.apply_palette(pal, animate=True)
         self.backdrop.setVisible(not pal.reduce_transparency)
-
-        for panel in (
-            self.sidebar_frame,
-            self.hero_frame,
-            self.right_drawer,
-            self.carousel_frame,
-            self.transport_capsule,
-            self.volume_capsule,
-            self.dsp_card,
-            self.search_capsule,
+        for w in (
+            self.sidebar_frame, self.hero_frame, self.right_drawer, self.browse_frame, self.player_bar,
+            self.dsp_card, self.search_capsule, self.browse_page, self.queue_list,
+            self.btn_sidebar_toggle, self.btn_home, self.btn_open, self.device_pill, self.btn_sleep, self.btn_mini_card,
+            self.btn_more, self.window_buttons,
+            self.btn_fav, self.chip_tier, self.chip_spec, self.chip_channels,
+            self.btn_shuffle, self.btn_prev, self.btn_next, self.btn_repeat, self.btn_mute, self.btn_panel,
+            self.btn_q_add, self.btn_q_up, self.btn_q_down, self.btn_q_rem, self.btn_full_eq,
+            self.logo_tile, self.btn_play, self.vol_slider, self.seg_ctrl,
+            *(nb for _k, nb, _l, _i in self._nav_buttons),
         ):
-            panel.set_palette_tokens(pal)
-
-        for pb in (
-            self.btn_sidebar_toggle,
-            self.device_pill,
-            self.btn_add_folders,
-            self.btn_sleep,
-            self.btn_mini_card,
-            self.btn_fav,
-            self.chip_tier,
-            self.chip_spec,
-            self.chip_channels,
-            self.btn_shuffle,
-            self.btn_prev,
-            self.btn_next,
-            self.btn_repeat,
-            self.btn_mute,
-            self.btn_q_add,
-            self.btn_q_up,
-            self.btn_q_down,
-            self.btn_q_rem,
-            self.btn_full_eq,
-        ):
-            pb.set_palette_tokens(pal)
-
-        for card in self.carousel_container.findChildren(_CarouselTrackCard):
-            card.apply_palette_tokens(pal)
-
-        for _nk, nb, _fl, _in in self._nav_buttons:
-            nb.set_palette_tokens(pal)
-
-        self.logo_tile.set_palette_tokens(pal)
-        self.btn_play.set_palette_tokens(pal)
-        self.vol_slider.set_palette_tokens(pal)
-        self.seg_ctrl.set_palette_tokens(pal)
+            w.set_palette_tokens(pal)
 
         self.hero_cover.set_accent_color(pal.accent, pal.accent_secondary)
         self.hero_cover.set_reduce_motion(pal.reduce_motion)
-        self.waveform.set_accent_color(pal.accent, pal.accent_secondary)
-        self.waveform.set_light_mode(pal.is_light)
-        self.spectrum_bar.set_accent_color(pal.accent, pal.accent_secondary)
+        tint = self._album_tint(pal)
+        for graph in (self.eq_curve, self.eq_graph):
+            graph.set_look(tint, not pal.reduce_motion)
+        for seek in (self.hero_seek, self.bar_seek):
+            seek.set_accent_color(tint)
+            seek.set_light_mode(pal.is_light)
         self.lyrics_widget.set_light_mode(pal.is_light)
         self.lyrics_widget.set_reduce_motion(pal.reduce_motion)
-        self.lyrics_widget.set_accent_color(pal.accent)
+        self.lyrics_widget.set_accent_color(tint)
+        self.lyrics_focus_view.lyrics_widget.set_accent_color(tint)
         self.lyrics_focus_view.apply_palette(pal)
 
-        # Typography & list styling matching dark vs Frost light mode (>=4.5:1 contrast)
-        self.brand_lbl.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
-        self.title_lbl.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
-        self.artist_lbl.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")
-        self.album_lbl.setStyleSheet(f"color: {pal.text_muted}; background: transparent;")
-        self.lbl_pos.setStyleSheet(f"color: {pal.text_muted}; background: transparent;")
-        self.lbl_dur.setStyleSheet(f"color: {pal.text_muted}; background: transparent;")
-        self.lbl_vol.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")
-        self.lbl_dsp_hdr.setStyleSheet(f"color: {pal.text_muted}; background: transparent; letter-spacing: 0.8px;")
-        self.lbl_dsp_preset.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
-        self.lbl_up_next.setStyleSheet(f"color: {pal.text_muted}; background: transparent; letter-spacing: 1.0px;")
-        self.lbl_eq_info.setStyleSheet(f"color: {pal.text_muted}; background: transparent;")
+        def css(widget: QWidget, sheet: str) -> None:
+            if widget.styleSheet() != sheet:  # restyling is slow, and most songs change only the accent
+                widget.setStyleSheet(sheet)
 
-        if pal.is_light:
-            q_css = (
-                f"QListWidget {{ background-color: rgba(255, 255, 255, 130); border: 1px solid rgba(17, 24, 39, 26); "
-                f"border-radius: 14px; color: #111827; font-size: 12px; }}"
-                f"QListWidget::item {{ padding: 7px 9px; border-radius: 8px; }}"
-                f"QListWidget::item:selected {{ background-color: rgba(10, 132, 255, 42); color: #111827; }}"
-            )
-            eq_css = (
-                f"QPushButton {{ text-align: left; color: #111827; background-color: rgba(255, 255, 255, 150); "
-                f"border: 1px solid rgba(17, 24, 39, 28); border-radius: 12px; padding: 7px 10px; }}"
-                f"QPushButton:hover {{ background-color: rgba(255, 255, 255, 220); }}"
-                f"QPushButton:checked {{ background-color: rgba(10, 132, 255, 36); border-color: {pal.accent}; font-weight: 700; }}"
-            )
-        else:
-            q_css = (
-                f"QListWidget {{ background-color: rgba(255, 255, 255, 12); border: 1px solid rgba(255, 255, 255, 26); "
-                f"border-radius: 14px; color: #FFFFFF; font-size: 12px; }}"
-                f"QListWidget::item {{ padding: 7px 9px; border-radius: 8px; }}"
-                f"QListWidget::item:selected {{ background-color: rgba(255, 255, 255, 42); }}"
-            )
-            eq_css = (
-                f"QPushButton {{ text-align: left; color: rgba(255, 255, 255, 232); background-color: rgba(255, 255, 255, 16); "
-                f"border: 1px solid rgba(255, 255, 255, 28); border-radius: 12px; padding: 7px 10px; }}"
-                f"QPushButton:hover {{ background-color: rgba(255, 255, 255, 30); }}"
-                f"QPushButton:checked {{ background-color: rgba(255, 255, 255, 42); border-color: {pal.accent}; font-weight: 700; color: #FFFFFF; }}"
-            )
-        self.queue_list.setStyleSheet(q_css)
+        for color, labels in (
+            (pal.text_primary, (self.title_lbl, self.lbl_dsp_preset, self.bar_track.top)),
+            (pal.text_secondary, (self.artist_lbl, self.lbl_vol, self.bar_track.sub, self.lbl_pos, self.lbl_dur)),
+            (pal.text_muted, (self.lbl_dsp_hdr, self.lbl_eq_info, self.lbl_queue, self.bar_pos, self.bar_dur)),
+        ):
+            for lbl in labels:
+                css(lbl, f"color: {color}; background: transparent;")
+        fg, a = ("#111827", "17, 24, 39") if pal.is_light else ("rgba(255, 255, 255, 232)", "255, 255, 255")
+        eq_css = (
+            f"QPushButton {{ text-align: left; color: {fg}; background-color: rgba({a}, 14); "
+            f"border: 1px solid transparent; border-radius: 12px; padding: 8px 11px; }}"
+            f"QPushButton:hover {{ background-color: rgba({a}, 28); }}"
+            f"QPushButton:checked {{ background-color: rgba({a}, 40); border-color: {pal.accent}; font-weight: 700; }}"
+        )
         for btn in self._eq_buttons.values():
-            btn.setStyleSheet(eq_css)
+            css(btn, eq_css)
 
         if pal.reduce_transparency:
             self.setAutoFillBackground(True)
@@ -1072,6 +1032,14 @@ class AudioOnlyView(QWidget):
         self.update()
         return pal
 
+    def _album_tint(self, pal: LiquidThemePalette) -> str:
+        """The cover's own colour, made light enough to read on dark glass; the theme's when there is no cover."""
+        c = QColor(self._album_accent)
+        if not self._album_accent or not c.isValid() or pal.is_light:
+            return pal.accent
+        h, s, lum, _ = c.getHslF()
+        return QColor.fromHslF(max(0.0, h), min(s, 0.80), max(0.70, min(0.84, lum))).name()
+
     def current_liquid_palette(self) -> LiquidThemePalette:
         return self._liquid_palette
 
@@ -1082,155 +1050,219 @@ class AudioOnlyView(QWidget):
         self._set_focus_mode(False)
 
     # ── Navigation & Sidebar ──────────────────────────────────────────────
-    def _on_nav_clicked(self, nav_key: str, fn) -> None:
-        self._active_nav_key = nav_key
+    def _sync_nav(self) -> None:
+        """Light up the entry for what is really on screen."""
+        if self.mode_stack.currentIndex() == 1:
+            key = "lyrics_focus"
+        elif self.center_stack.currentIndex() == 1:
+            key = {"all": "songs"}.get(self.browse_page.section, self.browse_page.section)
+        elif self.btn_panel.isChecked() and self.right_tabs.currentIndex() == 2:
+            key = "eq"
+        else:
+            key = "now_playing"
+        self._active_nav_key = key
         for nk, btn, _full, _ico in self._nav_buttons:
-            btn.blockSignals(True)
-            btn.setChecked(nk == nav_key)
-            btn.blockSignals(False)
-        fn()
+            btn.setChecked(nk == key)
+
+    def show_now_playing(self) -> None:
+        if self.mode_stack.currentIndex() == 1:
+            self._set_focus_mode(False)
+        self._panel_front = False
+        if self.right_tabs.currentIndex() == 2:
+            self._select_right_tab(0, emit_signal=False)
+            self._panel_front = False
+        self._show_center(0)
+
+    def show_library(self, section: str) -> None:
+        """Songs, Albums, Artists or Favourites, with the player still at hand."""
+        if self.mode_stack.currentIndex() == 1:
+            self._set_focus_mode(False)
+        self.browse_page.open_section(section)
+        self.browse_page.set_current_path(self._media_path)
+        self._show_center(1)
+
+    def _show_center(self, idx: int) -> None:
+        self.center_stack.setCurrentIndex(idx)
+        self._sync_responsive_geometry()
+        self._sync_bar_track()
+        self._sync_nav()
+
+    def _toggle_panel(self) -> None:
+        if self._narrow:
+            self._panel_front = not self._panel_front
+        else:
+            self._panel_shown = not self._panel_shown
+        self._sync_responsive_geometry()
+        self._sync_nav()
 
     def _toggle_focus_mode(self) -> None:
         self._set_focus_mode(self.mode_stack.currentIndex() == 0)
 
     def _set_focus_mode(self, enabled: bool) -> None:
-        idx = 1 if enabled else 0
-        self.mode_stack.setCurrentIndex(idx)
-        target_nav = "lyrics_focus" if enabled else "now_playing"
-        self._active_nav_key = target_nav
-        for nk, btn, _full, _ico in self._nav_buttons:
-            btn.blockSignals(True)
-            btn.setChecked(nk == target_nav)
-            btn.blockSignals(False)
+        self.mode_stack.setCurrentIndex(1 if enabled else 0)
         if enabled:
-            self.lyrics_focus_view.set_track_content(
-                title=self._current_clean_title,
-                artist=self._current_artists,
-                cover_pm=self.current_cover_pixmap(),
-                lyrics=self._current_lyrics,
-                duration=self._duration,
-            )
+            self._push_focus_track()
             self.lyrics_focus_view.set_playback_state(paused=self._paused, pos=self._position, dur=self._duration)
+        self._sync_nav()
+
+    def _push_focus_track(self) -> None:
+        self.lyrics_focus_view.set_track_content(
+            title=self._current_clean_title,
+            artist=self._current_artists,
+            cover_pm=self.current_cover_pixmap(),
+            lyrics=self._current_lyrics,
+            duration=self._duration,
+        )
 
     def _toggle_sidebar_manual(self) -> None:
-        self._sidebar_user_collapsed = not self._sidebar_user_collapsed
-        self._apply_sidebar_collapse(self._sidebar_user_collapsed or self.width() < 1020)
+        self.set_sidebar_collapsed(not self._sidebar_user_collapsed)
         self.sidebar_toggled.emit(self._sidebar_user_collapsed)
 
     def set_sidebar_collapsed(self, collapsed: bool) -> None:
         self._sidebar_user_collapsed = bool(collapsed)
-        self._apply_sidebar_collapse(self._sidebar_user_collapsed or self.width() < 1020)
-
-    def _apply_sidebar_collapse(self, collapsed: bool) -> None:
-        self._sidebar_effective_collapsed = bool(collapsed)
-        self.brand_lbl.setVisible(False)
-        if collapsed:
-            self.sidebar_frame.setFixedWidth(78)
-            self._sidebar_lay.setContentsMargins(12, 14, 12, 14)
-            self._brand_row.setDirection(QBoxLayout.Direction.TopToBottom)
-            self._brand_row.setSpacing(8)
-            self._brand_spacer.setVisible(False)
-            self.lbl_dsp_hdr.setVisible(False)
-            self.lbl_dsp_preset.setVisible(False)
-            for _nk, btn, _full, _ico in self._nav_buttons:
-                btn.setText("")
-        else:
-            self.sidebar_frame.setFixedWidth(232)
-            self._sidebar_lay.setContentsMargins(SPACE_16, SPACE_16, SPACE_16, SPACE_16)
-            self._brand_row.setDirection(QBoxLayout.Direction.LeftToRight)
-            self._brand_row.setSpacing(10)
-            self._brand_spacer.setVisible(True)
-            self.lbl_dsp_hdr.setVisible(True)
-            self.lbl_dsp_preset.setVisible(True)
-            for _nk, btn, full, _ico in self._nav_buttons:
-                btn.setText(full)
+        self.sidebar_frame.setFixedWidth(60 if collapsed else 210)
+        side = Qt.AlignmentFlag.AlignHCenter if collapsed else Qt.AlignmentFlag.AlignLeft
+        self._sidebar_lay.setAlignment(self.logo_tile, side)
+        self._sidebar_lay.setAlignment(self.btn_sidebar_toggle, side)
+        self.btn_sidebar_toggle.setToolTip("Show names" if collapsed else "Show icons only")
+        for _nk, btn, full, _ico in self._nav_buttons:
+            btn.setText("" if collapsed else full)
+        self._sync_responsive_geometry()
 
     def set_right_tab_mode(self, mode: str) -> None:
         mapping = {"lyrics": 0, "queue": 1, "eq": 2}
         self._select_right_tab(mapping.get(mode, 0), emit_signal=False)
+        self._sync_nav()
 
     def _select_right_tab(self, idx: int, *, emit_signal: bool = True) -> None:
-        if self.mode_stack.currentIndex() != 0 and idx != 0:
-            self._set_focus_mode(False)
         idx = max(0, min(2, int(idx)))
         self.right_tabs.setCurrentIndex(idx)
         self.seg_ctrl.set_current_index(idx, animate=True, emit_signal=False)
         if emit_signal:
-            names = ("lyrics", "queue", "eq")
-            self.right_tab_changed.emit(names[idx])
+            # Asked for by the user: make sure it can be seen
+            self.mode_stack.setCurrentIndex(0)
+            self._panel_shown = self._panel_front = True
+            self._show_center(0)
+            self.right_tab_changed.emit(("lyrics", "queue", "eq")[idx])
 
-    # ── Queue & Bottom Carousel Actions ───────────────────────────────────
-    def _on_queue_item_dbl_clicked(self, item: QListWidgetItem) -> None:
-        idx = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(idx, int):
-            self.queue_item_activated.emit(idx)
+    def _on_eq_clicked(self, preset_name: str) -> None:
+        self._eq_buttons[preset_name].setChecked(True)  # a second click must not look like "off"
+        self.switch_eq_preset_requested.emit(preset_name)
+
+    # ── Player bar ────────────────────────────────────────────────────────
+    def _sync_bar_track(self) -> None:
+        """Left of the bar: the next song on Now Playing, the current song while browsing."""
+        if self.center_stack.currentIndex() == 1:
+            info = self.track_info.info(self._media_path) if self._media_path else None
+            pm = info.thumb if info and info.thumb is not None else self._cover_pm
+            self.bar_track.set_content(pm, self._current_clean_title, self._current_artists, "Back to Now Playing")
+            return
+        rows = self.queue_list.tracks.rows
+        idx = self._next_index
+        if idx is None or not 0 <= idx < len(rows):
+            self.bar_track.set_content(None, "Nothing up next", "Add songs to keep listening", "Open the queue")
+            return
+        title, artist, *_ = self.queue_list.tracks.names(idx)
+        info = self.track_info.info(str(rows[idx].get("path") or ""))
+        self.bar_track.set_content(info.thumb if info else None, title, f"Up next · {artist}" if artist else "Up next", "Open the queue")
+
+    def _on_bar_track_clicked(self) -> None:
+        if self.center_stack.currentIndex() == 1:
+            self.show_now_playing()
+        else:
+            self._select_right_tab(1)
+
+    def _on_track_info(self, path: str) -> None:
+        rows = self.queue_list.tracks.rows
+        if len(rows) <= 400:
+            self._sync_queue_label()
+        nxt = self._next_index
+        if path == self._media_path or (nxt is not None and nxt < len(rows) and rows[nxt].get("path") == path):
+            self._sync_bar_track()
+        if path == self._media_path and self._cover_pm is None:
+            info = self.track_info.info(path)
+            if info and info.thumb is not None:
+                self.hero_cover.set_cover_pixmap(info.thumb)  # until the full-size cover arrives
+
+    # ── Queue ─────────────────────────────────────────────────────────────
+    def _update_queue_buttons(self) -> None:
+        rows, n = self.queue_list.selected_rows(), self.queue_list.tracks.rowCount()
+        self.btn_q_up.setEnabled(bool(rows) and rows[0] > 0)
+        self.btn_q_down.setEnabled(bool(rows) and rows[-1] < n - 1)
+        self.btn_q_rem.setEnabled(bool(rows))
 
     def _move_selected_queue(self, delta: int) -> None:
-        rows = sorted(
-            idx
-            for it in self.queue_list.selectedItems()
-            if isinstance((idx := it.data(Qt.ItemDataRole.UserRole)), int)
-        )
-        if not rows:
+        rows, n = self.queue_list.selected_rows(), self.queue_list.tracks.rowCount()
+        if not rows or not (0 <= rows[0] + delta and rows[-1] + delta < n):
             return
-        src = rows[0]
-        dst = max(0, min(self.queue_list.count() - 1, src + delta))
-        if src != dst:
-            self.queue_move_requested.emit(src, dst)
+        for r in rows if delta < 0 else reversed(rows):
+            self.queue_move_requested.emit(r, r + delta)
+        self.queue_list.select_rows([r + delta for r in rows])
+
+    def _on_queue_row_dropped(self, src: int, dst: int) -> None:
+        self.queue_move_requested.emit(src, dst)
+        self.queue_list.select_rows([dst])
 
     def _remove_selected_queue(self) -> None:
-        rows = [
-            idx
-            for it in self.queue_list.selectedItems()
-            if isinstance((idx := it.data(Qt.ItemDataRole.UserRole)), int)
-        ]
+        rows = self.queue_list.selected_rows()
         if rows:
             self.queue_remove_requested.emit(rows)
+            left = self.queue_list.tracks.rowCount()
+            self.queue_list.select_rows([min(rows[0], left - 1)] if left else [])
 
-    def set_queue_items(self, items: list[dict[str, Any]], current_index: int) -> None:
-        self.queue_list.blockSignals(True)
-        self.queue_list.clear()
-        for i, entry in enumerate(items):
-            num_prefix = f"{i + 1:02d}. "
-            raw_t = str(entry.get("title") or Path(str(entry.get("path", ""))).stem or "Untitled")
-            raw_a = str(entry.get("artist") or "")
-            clean_t, clean_a, _ = split_song_title_and_subtitle(raw_t, raw_a)
-            dur = float(entry.get("duration") or 0.0)
-            dur_txt = f"  [{format_timestamp(dur)}]" if dur > 0 else ""
-            label = f"{num_prefix}{clean_t}" + (f" — {clean_a}" if raw_a else "") + dur_txt
-            it = QListWidgetItem(label)
-            it.setData(Qt.ItemDataRole.UserRole, i)
-            if i == current_index:
-                it.setIcon(line_icon("play", 13, self._liquid_palette.accent))
-                it.setForeground(QColor(self._liquid_palette.accent))
-            self.queue_list.addItem(it)
-        self.queue_list.blockSignals(False)
+    def _show_queue_menu(self, pos: QPoint) -> None:
+        rows = self.queue_list.selected_rows()
+        if not rows:
+            return
+        cur = self.queue_list.tracks.current
+        menu = QMenu(self)
+        add_menu_item(menu, "play", "Play", lambda: self.queue_item_activated.emit(rows[0]))
+        if len(rows) == 1 and cur >= 0 and rows[0] not in (cur, cur + 1):
+            dst = cur + 1 if rows[0] > cur else cur
+            add_menu_item(menu, "next", "Play Next", lambda: self._on_queue_row_dropped(rows[0], dst))
+        add_menu_item(menu, "close", "Remove", self._remove_selected_queue)
+        others = [i for i in range(self.queue_list.tracks.rowCount()) if i != cur]
+        if others:
+            menu.addSeparator()
+            menu.addAction("Clear the Queue", lambda: self.queue_remove_requested.emit(others))
+        self.present_menu(menu, pos)
 
-        while self.carousel_cards_lay.count():
-            child = self.carousel_cards_lay.takeAt(0)
-            if child.widget() is not None:
-                child.widget().deleteLater()
-        if items:
-            start = max(0, current_index + 1) if len(items) > 1 and current_index >= 0 else 0
-            if start >= len(items):
-                start = max(0, current_index)
-            slice_end = min(len(items), start + 10)
-            for idx in range(start, slice_end):
-                entry = items[idx]
-                path_str = str(entry.get("path") or "")
-                thumb = self._thumb_cache.get(path_str) or self._default_art_pm
-                card = _CarouselTrackCard(
-                    queue_idx=idx,
-                    title=str(entry.get("title") or Path(path_str).stem),
-                    artist=str(entry.get("artist") or ""),
-                    thumb=thumb,
-                    is_current=(idx == current_index),
-                    pal=self._liquid_palette,
-                    parent=self.carousel_container,
-                )
-                card.clicked.connect(self.queue_item_activated.emit)
-                self.carousel_cards_lay.addWidget(card)
-        self.carousel_cards_lay.addStretch(1)
+    def _sync_queue_label(self) -> None:
+        """Song count, plus the total length once every song's length is known."""
+        rows = self.queue_list.tracks.rows
+        secs = 0.0
+        for r in rows:
+            d = float(r.get("duration") or 0.0) or self.track_info.known_duration(str(r.get("path") or ""))
+            if d <= 0:
+                secs = 0.0
+                break
+            secs += d
+        n = len(rows)
+        text = f"{n} song{'' if n == 1 else 's'}" if n else "No songs"
+        if secs:
+            m = max(1, round(secs / 60))
+            text += f" · {m // 60} h {m % 60} min" if m >= 60 else f" · {m} min"
+        self.lbl_queue.setText(text)
+
+    def set_queue_items(self, items: list[dict[str, Any]], current_index: int, next_index: int | None = None) -> None:
+        keep = [self.queue_list.tracks.rows[r] for r in self.queue_list.selected_rows()]
+        old_cur = self.queue_list.tracks.current
+        changed = self.queue_list.tracks.set_rows(items, current_index)
+        if changed:
+            if keep:
+                wanted = {id(r): r for r in keep}.values()
+                rows = [i for i, r in enumerate(items) if r in wanted]
+                self.queue_list.select_rows(rows[: len(keep)])
+            self._sync_queue_label()
+            self._update_queue_buttons()
+        if (changed or old_cur != current_index) and not keep and 0 <= current_index < len(items):
+            self.queue_list.scrollTo(self.queue_list.tracks.index(current_index))
+        if next_index is None and not items:
+            self._next_index = None
+        else:
+            self._next_index = next_index
+        self.btn_next.setEnabled(self._next_index is not None or self._repeat_mode == "all")
+        self._sync_bar_track()
 
     # ── State & Metadata Sync ─────────────────────────────────────────────
     def _on_vol_slider(self, val: int) -> None:
@@ -1244,11 +1276,14 @@ class AudioOnlyView(QWidget):
         self._duration = max(0.0, float(duration))
         self.btn_play.set_paused(self._paused, animate=True)
         self.hero_cover.set_paused(self._paused)
-        self.waveform.set_duration(self._duration)
-        self.waveform.set_position(self._position)
-        self.spectrum_bar.update_position(self._position, self._paused)
+        self.backdrop.set_playing(not self._paused)
+        for seek in (self.hero_seek, self.bar_seek):
+            seek.set_duration(self._duration)
+            seek.set_position(self._position)
         self.lyrics_widget.update_position(self._position, self._duration)
         self.lbl_pos.setText(format_timestamp(self._position))
+        self.bar_pos.setText(self.lbl_pos.text())
+        self.bar_dur.setText(format_timestamp(self._duration))
         if self._duration > 0:
             self.lbl_dur.setText(f"-{format_timestamp(max(0.0, self._duration - self._position))}")
         else:
@@ -1278,12 +1313,13 @@ class AudioOnlyView(QWidget):
 
         self.btn_repeat.set_icon_name("repeat_one" if repeat_mode == "one" else "repeat")
         self.btn_repeat.set_active_tint(repeat_mode in ("all", "one"))
-        self.btn_repeat.setToolTip(f"Repeat: {repeat_mode.title()}")
+        self.btn_repeat.setToolTip({"one": "Repeat: This song", "all": "Repeat: Whole queue"}.get(repeat_mode, "Repeat: Off"))
 
         self.btn_fav.blockSignals(True)
         self.btn_fav.setChecked(self._favorite)
         self.btn_fav.set_icon_name("heart_filled" if self._favorite else "heart")
         self.btn_fav.blockSignals(False)
+        self.btn_fav.setToolTip("Remove from Favourites" if self._favorite else "Add to Favourites")
 
     def set_cover_style_mode(self, mode: str) -> None:
         self.hero_cover.set_style_mode(mode)
@@ -1297,51 +1333,68 @@ class AudioOnlyView(QWidget):
         eq_engine: str,
     ) -> None:
         self.content_mode_pill.setText(content_label)
-        clean_dev = (device_label or "Headphones").replace("Output:", "").strip()
-        is_spk = "speaker" in clean_dev.lower() and "headphone" not in clean_dev.lower()
-        self.device_pill.setText(clean_dev or "Headphones")
-        self.device_pill.set_icon_name("speaker" if is_spk else "headphones")
+        dev = (device_label or "System Default").strip()
+        if dev != self._device_label:
+            self._device_label = dev if len(dev) <= 24 else dev[:23].rstrip() + "…"
+            self.device_pill.setToolTip(f"Sound plays on: {dev}")
+            self.device_pill.set_icon_name("headphones" if "head" in dev.lower() else "speaker")
+            if self.device_pill.text():
+                self.device_pill.setText(self._device_label)
+                self.device_pill.updateGeometry()
 
-        self.lbl_dsp_preset.setText(eq_preset or "Clean Bass")
-        self.lbl_eq_info.setText(f"Engine: {eq_engine.upper()}  •  Active: {eq_preset}")
+        self.lbl_eq_info.setToolTip(f"{eq_engine.upper()} equalizer")
         for pname, btn in self._eq_buttons.items():
             btn.blockSignals(True)
             btn.setChecked(pname == eq_preset)
             btn.blockSignals(False)
 
+    def set_sound_curve(self, label: str, points: list[tuple[float, float]], on: bool) -> None:
+        """Name and shape of the equalizer really in use; *on* is False when nothing is being shaped."""
+        if label != self.lbl_dsp_preset.text():
+            self.lbl_dsp_preset.setText(label)
+            self.lbl_dsp_preset.setFixedHeight(self.lbl_dsp_preset.height_for(210 - 20 - 24))
+        self.lbl_eq_info.setText(f"Now using: {label}")
+        for view in (self.eq_curve, self.eq_graph):
+            view.set_curve(points, on)
+
+    def set_sleep_remaining(self, seconds: int) -> None:
+        label = "" if seconds <= 0 else (f"{-(-seconds // 60)} min" if seconds > 60 else f"{seconds} s")
+        if label != self._sleep_label:
+            self._sleep_label = label
+            self.btn_sleep.set_active_tint(bool(label))
+            self.btn_sleep.setToolTip(f"Music stops in {label}" if label else "Stop the music after a while")
+            self._sync_responsive_geometry()
+
     def set_lyrics(self, lyrics: ParsedLyrics) -> None:
         self._current_lyrics = lyrics or ParsedLyrics()
         self.lyrics_widget.set_lyrics(self._current_lyrics, duration=self._duration)
         if self.mode_stack.currentIndex() == 1:
-            self.lyrics_focus_view.set_track_content(
-                title=self._current_clean_title,
-                artist=self._current_artists,
-                cover_pm=self.current_cover_pixmap(),
-                lyrics=self._current_lyrics,
-                duration=self._duration,
-            )
+            self._push_focus_track()
 
     def set_lyrics_sync_offset(self, offset_sec: float) -> None:
         self.lyrics_widget.set_sync_offset(offset_sec)
         self.lyrics_focus_view.lyrics_widget.set_sync_offset(offset_sec)
 
-    def set_audio_waveform(self, peaks: list[float], spec_seq: list[list[float]], duration: float) -> None:
-        self.waveform.set_peaks(peaks)
-        self.spectrum_bar.set_spectrum_sequence(spec_seq, duration)
-
     def _set_default_art(self) -> None:
-        self._cover_bytes = None
-        self._cover_key = ""
+        self._cover_pm = None
         self._album_blobs = None
         self._album_accent = ""
-        if not self._default_art_pm.isNull():
-            self.hero_cover.set_cover_pixmap(self._default_art_pm)
-            self.cover_label.setPixmap(
-                self._default_art_pm.scaled(220, 220, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            )
-        else:
-            self.hero_cover.set_cover_pixmap(QPixmap())
+        self.hero_cover.set_cover_pixmap(self._default_art_pm)
+        self.cover_label.setPixmap(self._default_art_pm)
         self.apply_appearance()
+
+    def _set_names(self, title: str, artist: str) -> None:
+        self._current_clean_title, self._current_artists = title, artist
+        changed = self.title_lbl.text() != title
+        self.title_lbl.setText(title)
+        self.artist_lbl.setText(artist)
+        self.lyrics_widget.set_artists_hint(artist)
+        self._sync_bar_track()
+        if changed and self.isVisible():
+            self._sync_responsive_geometry()  # a title can take one line or two
+
+    def current_title_artist(self) -> tuple[str, str]:
+        return self._current_clean_title, self._current_artists
 
     def apply_rich_art_and_lyrics(
         self,
@@ -1356,56 +1409,33 @@ class AudioOnlyView(QWidget):
         if media_path != self._media_path:
             return
         if title or artist or album:
-            clean_t, clean_a, clean_alb = split_song_title_and_subtitle(
-                title or self._current_clean_title,
-                artist or self._current_artists,
-                album,
-            )
-            self._current_clean_title = clean_t
-            self._current_artists = clean_a
-            self.title_lbl.setText(clean_t)
-            self.artist_lbl.setText(clean_a)
+            t, a = clean_names(media_path, title or self._current_clean_title, artist or self._current_artists)
+            clean_t, clean_a, clean_alb = split_song_title_and_subtitle(t, a or "Unknown Artist", album)
+            self._set_names(clean_t, clean_a)
             if clean_alb:
                 self.album_lbl.setText(clean_alb)
-            self.lyrics_widget.set_artists_hint(clean_a)
         if lyrics is not None:
             self.set_lyrics(lyrics)
 
         if cover_bytes:
             pm = QPixmap()
             if pm.loadFromData(cover_bytes):
-                self._cover_bytes = cover_bytes
-                self._cover_key = media_path
+                self._cover_pm = pm
                 self._album_blobs = extract_palette_blobs(cover_bytes)
                 self._album_accent = extract_dominant_palette(cover_bytes)[2]
                 self.hero_cover.set_cover_pixmap(pm)
-                self.cover_label.setPixmap(
-                    pm.scaled(240, 240, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                )
-                self._thumb_cache[media_path] = pm.scaled(
-                    48, 48, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
-                )
-                while len(self._thumb_cache) > 80:
-                    self._thumb_cache.popitem(last=False)
+                self.cover_label.setPixmap(pm)
+                self.track_info.put_cover(media_path, pm)
+                self._sync_bar_track()
                 self.apply_appearance()
                 if self.mode_stack.currentIndex() == 1:
-                    self.lyrics_focus_view.set_track_content(
-                        title=self._current_clean_title,
-                        artist=self._current_artists,
-                        cover_pm=pm,
-                        lyrics=self._current_lyrics,
-                        duration=self._duration,
-                    )
+                    self._push_focus_track()
                 return
 
         self._set_default_art()
 
     def current_cover_pixmap(self) -> QPixmap:
-        if self._cover_bytes:
-            pm = QPixmap()
-            if pm.loadFromData(self._cover_bytes):
-                return pm
-        return self._default_art_pm
+        return self._cover_pm or self._default_art_pm
 
     def current_accent_hex(self) -> str:
         return self._liquid_palette.accent
@@ -1481,22 +1511,18 @@ class AudioOnlyView(QWidget):
             self._measured_bitrate_bps = int(track_bitrate_bps)
 
         meta_lower = {str(k).lower(): str(v) for k, v in (metadata or {}).items()}
-        raw_title = meta_lower.get("title") or media_title or (Path(media_path).stem if media_path else "") or "Unknown Title"
-        raw_artist = meta_lower.get("artist") or meta_lower.get("album_artist") or meta_lower.get("albumartist") or "Unknown Artist"
+        raw_artist = meta_lower.get("artist") or meta_lower.get("album_artist") or meta_lower.get("albumartist") or ""
+        raw_title, raw_artist = clean_names(media_path, meta_lower.get("title") or media_title, raw_artist)
         raw_album = meta_lower.get("album") or ""
         raw_date = meta_lower.get("date") or meta_lower.get("year") or ""
 
         clean_title, clean_artists, clean_album = split_song_title_and_subtitle(
-            raw_title, raw_artist, raw_album, raw_date
+            raw_title, raw_artist or "Unknown Artist", raw_album, raw_date
         )
-        self._current_clean_title = clean_title
-        self._current_artists = clean_artists
-        self.title_lbl.setText(clean_title)
-        self.artist_lbl.setText(clean_artists)
+        self._set_names(clean_title, clean_artists)
         self.album_lbl.setText(clean_album)
-        self.lyrics_widget.set_artists_hint(clean_artists)
 
-        # Format badge under waveform using TRUE measured source bit depth/bitrate (never decoder floatp = 32-bit!)
+        # Format badge under the seek bar using TRUE measured source bit depth/bitrate (never decoder floatp = 32-bit!)
         codec_u = short_codec_name(audio_codec)
         sr = int(audio_params.get("samplerate") or 0)
         ch = str(audio_params.get("channels") or "Stereo")
@@ -1521,27 +1547,10 @@ class AudioOnlyView(QWidget):
         self.format_badge.setText(f"{codec_u}  •  {sr_txt}  •  {ch}  •  {fmt}  •  {mode_txt}")
 
         if path_changed:
-            self.waveform.set_peaks([])
-            self.spectrum_bar.set_spectrum_sequence([], 0.0)
             self.set_lyrics(ParsedLyrics())
-            loaded_fast = False
-            if media_path and media_path in self._thumb_cache and self._cover_key == media_path:
-                loaded_fast = True
-            elif media_path and Path(media_path).is_file():
-                folder_art = find_folder_cover_art(media_path)
-                if folder_art is not None:
-                    try:
-                        raw = folder_art.read_bytes()
-                        pm = QPixmap()
-                        if pm.loadFromData(raw):
-                            self._cover_bytes = raw
-                            self._cover_key = media_path
-                            self._album_blobs = extract_palette_blobs(raw)
-                            self._album_accent = extract_dominant_palette(raw)[2]
-                            self.hero_cover.set_cover_pixmap(pm)
-                            self.apply_appearance()
-                            loaded_fast = True
-                    except OSError:
-                        pass
-            if not loaded_fast:
-                self._set_default_art()
+            self.browse_page.set_current_path(media_path)
+            # Show the small cover straight away; the full one and its colours follow from the background reader.
+            self._cover_pm = None
+            info = self.track_info.info(media_path) if media_path else None
+            self.hero_cover.set_cover_pixmap(info.thumb if info and info.thumb is not None else self._default_art_pm)
+            self._sync_bar_track()

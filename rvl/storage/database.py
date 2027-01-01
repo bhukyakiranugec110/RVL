@@ -436,14 +436,16 @@ class RvlDatabase:
             return self._row_to_lib(row)
 
     def set_favorite(self, path: str, fav: bool) -> None:
+        from rvl.playlist.item import is_audio_only_extension
+
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO library_items(path, title, date_added, date_modified, is_favorite)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO library_items(path, title, date_added, date_modified, is_favorite, media_type)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET is_favorite=excluded.is_favorite
                 """,
-                (path, Path(path).name, time.time(), time.time(), 1 if fav else 0),
+                (path, Path(path).name, time.time(), time.time(), 1 if fav else 0, "audio" if is_audio_only_extension(path) else "video"),
             )
             self._conn.commit()
 

@@ -74,6 +74,11 @@ def draw_line_icon(
         p.setBrush(c)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawPolygon(QPolygonF([QPointF(10.0, 8.2), QPointF(16.2, 12.0), QPointF(10.0, 15.8)]))
+    elif name == "home":
+        p.drawPolyline(QPolygonF([QPointF(3.8, 11.6), QPointF(12.0, 4.4), QPointF(20.2, 11.6)]))
+        p.drawPolyline(QPolygonF([QPointF(6.2, 10.0), QPointF(6.2, 19.4), QPointF(17.8, 19.4), QPointF(17.8, 10.0)]))
+    elif name == "minimize":
+        p.drawLine(QPointF(5.5, 12.0), QPointF(18.5, 12.0))
     elif name == "songs":
         p.drawEllipse(QPointF(6.5, 17.5), 2.5, 2.5)
         p.drawEllipse(QPointF(17.5, 15.5), 2.5, 2.5)

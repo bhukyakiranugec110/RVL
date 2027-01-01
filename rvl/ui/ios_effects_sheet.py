@@ -30,7 +30,7 @@ from rvl.ui.dialogs.effects_dialog import EffectsDialog
 from rvl.ui.icons import line_icon
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
-from rvl.ui.window_fit import fit_to_screen
+from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
 class _IosToggleSwitch(QPushButton):
@@ -228,10 +228,11 @@ class IosEffectsSheet(QDialog):
         body = QHBoxLayout()
         body.setSpacing(16)
 
-        # Left Rail (210px): icon tabs + live before/after mini preview
+        # Left rail: icon + name, or icons only when the window is narrow (see _fit_rail)
         rail = QVBoxLayout()
         rail.setSpacing(6)
         self._rail_btns: list[QPushButton] = []
+        self._rail_slim = False
         tab_specs = (
             ("Video colour", "sun"),
             ("Audio EQ", "sliders"),
@@ -240,6 +241,8 @@ class IosEffectsSheet(QDialog):
         )
         for idx, (lbl, ico) in enumerate(tab_specs):
             b = QPushButton(f"  {lbl}")
+            b.setToolTip(lbl)
+            b.setAccessibleName(lbl)
             b.setIcon(line_icon(ico, 15, "#FFFFFF"))
             b.setCheckable(True)
             b.setFixedHeight(38)
@@ -271,6 +274,7 @@ class IosEffectsSheet(QDialog):
                 sc.setWidget(w)
                 self.stack.addWidget(sc)
         self._compact_ios_audio_tabs()
+        make_tabs_scrollable(self._backing_dlg.audio_subtabs)  # the wide EQ must not stretch the other audio pages
         body.addWidget(self.stack, 1)
         shell_lay.addLayout(body, 1)
 
@@ -864,7 +868,18 @@ class IosEffectsSheet(QDialog):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._fit_rail()
         self._sync_region()
+
+    def _fit_rail(self) -> None:
+        """Give the pages the rail's room on small windows: icons only, names as tooltips."""
+        slim = self.width() < 1120
+        if slim == self._rail_slim:
+            return
+        self._rail_slim = slim
+        for b in self._rail_btns:
+            b.setText("" if slim else f"  {b.toolTip()}")
+            b.setFixedWidth(40 if slim else 200)
 
     def hideEvent(self, event) -> None:
         self._end_compare()

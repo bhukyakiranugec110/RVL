@@ -14,14 +14,14 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 
 [**Download for Windows**](https://github.com/bhukyakiranugec110/RVL/releases/latest/download/RVL-Setup.exe) · [Release notes](https://github.com/bhukyakiranugec110/RVL/releases/latest) · [AI subtitle guide](docs/AI_PACKS.md) · [Report a problem](https://github.com/bhukyakiranugec110/RVL/issues)
 
-<img src="docs/images/music-player.png" alt="RVL music player with album art, waveform seek bar, synced lyrics and the Up Next queue" width="860">
+<img src="docs/images/music-player.png" alt="RVL music player with album art, synced lyrics and the live equalizer curve" width="860">
 
 </div>
 
 ## Why RVL
 
 - **Picture tuned to your screen.** RVL reads your monitor's details from Windows and tunes HDR and tone mapping to match. Screens it doesn't recognise use estimated values, which you can adjust.
-- **Sound you can shape.** 20-band equalizer, virtual surround for 5.1/7.1 soundtracks on headphones, compressor, dialogue boost and a final limiter.
+- **Sound you can shape.** 20-band equalizer, virtual surround for 5.1/7.1 soundtracks on headphones, compressor, dialogue boost and a final limiter. Or switch on [Audiophile Mode](#audiophile-mode-optional) to play music untouched.
 - **Subtitles without the cloud.** Create, translate and re-time subtitles on your own PC.
 - **Private by design.** No account, telemetry or ads. RVL goes online only for [features you choose to use](#privacy).
 
@@ -72,9 +72,22 @@ HDR-aware video, a full audio effects chain, synced lyrics and offline AI subtit
 <img src="docs/images/equalizer.png" alt="RVL Effects window showing the 20-band equalizer" width="720">
 </div>
 
+### Audiophile Mode (optional)
+
+Off by default. It is made for lossless files and a wired DAC or headphones, and ordinary playback does not change unless you turn it on.
+
+- Plays music without RVL's loudness boost, limiter or effects, at each song's own sample rate where your device supports it
+- **Sound Path** shows every step from file to device, and says plainly whether playback is bit-perfect or why it is not
+- Parametric equalizer with a draggable curve, plus AutoEq import and export
+- ReplayGain, and DSD files converted to PCM or sent directly to a DAC that supports DoP
+
+Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluetooth cannot be bit-perfect, because it compresses the sound again.
+
 ### Music and lyrics
 
-- A dedicated music view with album art or a spinning vinyl, a waveform seek bar and an Up Next queue
+- A dedicated music player with album art or a spinning vinyl, and an Up Next queue you can drag to reorder
+- Browse your library by songs, albums, artists and favorites without leaving the player
+- A live graph of the equalizer curve you are listening to
 - Synced lyrics from `.lrc` files or the song itself: click a line to jump to it, or adjust the timing
 - Full-window Lyrics Focus mode and a duet layout
 - Compact mini player

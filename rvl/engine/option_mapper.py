@@ -9,6 +9,7 @@ from typing import Any
 
 from rvl.config.profiles import QUALITY_PROFILES
 from rvl.config.settings import AppConfig
+from rvl.engine.audiophile import build_audiophile_filters, dsd_direct_wanted, is_audiophile_active
 from rvl.engine.dll_loader import get_resource_path
 
 EQ_BAND_FREQUENCIES: tuple[int, ...] = (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
@@ -766,6 +767,7 @@ def build_audio_filter_list(
     is_audio_only: bool = False,
     is_bluetooth_endpoint: bool = False,
     static_lufs_trim_db: float = 0.0,
+    windows_gain_db: float = 0.0,
 ) -> list[str]:
     """Build strict 32-bit float audio DSP chain with zero intermediate clipping:
     [Float32 + 28 Hz Butterworth HPF + 110 Hz LFE LPF] -> [Spatializer (HRTF 5.1/7.1 or Normalized Stereo) + Stereo Mode]
@@ -773,6 +775,8 @@ def build_audio_filter_list(
     -> [Balance / Tone + Quiet Contour / Linear-Phase FIR or Q=2.871 IIR EQ] -> [Non-Clipping M-S or BS2B Widener]
     -> [Dialogue Presence / Normalizer / Master Preamp / >100% Boost / SOXR] -> [True-Peak Limiter (-0.8 or -1.2 dBTP BT)] -> [Peak HUD].
     """
+    if is_audiophile_active(cfg, is_audio_only):
+        return build_audiophile_filters(cfg, windows_gain_db)
     if cfg.audio.bit_perfect or cfg.video.profile == "bit_perfect" or cfg.audio.hdmi_passthrough:
         return []
 
@@ -1175,6 +1179,8 @@ def build_audio_filter_list(
 
 def build_audio_visualization_filter(cfg: AppConfig, is_audio_only: bool) -> str:
     """Build `lavfi-complex` visualization graph for audio-only files (bypassed in Bit-Perfect)."""
+    if is_audiophile_active(cfg, is_audio_only):
+        return ""
     if not is_audio_only or cfg.audio.bit_perfect or cfg.video.profile == "bit_perfect" or cfg.audio.hdmi_passthrough:
         return ""
     vis = cfg.audio.visualization
@@ -1372,6 +1378,9 @@ def build_mpv_options(
     active_rect: tuple[int, int, int, int] | None = None,
     display_caps: Any = None,
     source_fps: float = 0.0,
+    windows_gain_db: float = 0.0,
+    exclusive_blocked: bool = False,
+    dsd_direct_ok: bool = False,
 ) -> dict[str, Any]:
     """Map AppConfig into a dictionary of verified live libmpv options."""
     from rvl.engine.display_profiler import PANEL_TUNING_PRESETS
@@ -1411,7 +1420,11 @@ def build_mpv_options(
 
     # Speaker layout / downmix: never send 2ch HRTF/normalized downmix back out as a silent-center 5.1/7.1 stream
     out_mode = a.audio_output_mode if a.audio_output_mode in ("hrtf_51", "normalized_stereo", "passthrough") else "hrtf_51"
-    if is_bp_audio:
+    # Audiophile Mode replaces RVL's normal sound for this file (see rvl/engine/audiophile.py)
+    is_ap = is_audiophile_active(cfg, is_audio_only)
+    ap_exclusive = is_ap and a.audiophile_exclusive and not exclusive_blocked and not is_bluetooth_endpoint
+    dsd_direct = bool(ap_exclusive and dsd_direct_ok and dsd_direct_wanted(cfg, is_audio_only, windows_gain_db))
+    if is_bp_audio or (is_ap and not a.downmix_to_stereo):
         eff_channels = "auto-safe"
     elif a.downmix_to_stereo or (
         out_mode in ("hrtf_51", "normalized_stereo")
@@ -1642,15 +1655,18 @@ def build_mpv_options(
         "ao": "wasapi",
         "audio-buffer": 0.35 if is_bluetooth_endpoint else 0.20,
         "audio-device": a.device or "auto",
-        "audio-exclusive": bool(a.wasapi_exclusive or is_bp_audio),
-        "audio-spdif": a.spdif_codecs if a.hdmi_passthrough else "",
+        "audio-exclusive": bool(ap_exclusive if is_ap else (a.wasapi_exclusive or is_bp_audio)),
+        "audio-spdif": "dsd" if dsd_direct else (a.spdif_codecs if (a.hdmi_passthrough and not is_ap) else ""),
+        # Only used when the DAC refuses the file's own rate: best-quality conversion instead of the default
+        "audio-swresample-o": {"resampler": "soxr", "precision": "28"} if is_ap else {},
         "audio-channels": eff_channels,
         "audio-normalize-downmix": False if is_bp_audio else True,
         "audio-fallback-to-null": True,
         "audio-pitch-correction": False if is_bp_audio else True,
-        "gapless-audio": "yes" if is_bp_audio else (a.gapless if a.gapless in ("no", "yes", "weak") else "weak"),
-        "replaygain": "no" if is_bp_audio else a.replaygain,
-        "replaygain-preamp": 0.0 if is_bp_audio else float(a.replaygain_preamp),
+        # "yes" would keep the first track's rate and resample later ones, so it is not bit-perfect
+        "gapless-audio": "weak" if (is_bp_audio or is_ap) else (a.gapless if a.gapless in ("no", "yes", "weak") else "weak"),
+        "replaygain": "no" if is_bp_audio else (a.audiophile_replaygain if is_ap else a.replaygain),
+        "replaygain-preamp": 0.0 if (is_bp_audio or is_ap) else float(a.replaygain_preamp),
         "af": build_audio_filter_list(
             cfg,
             hrtf_sofa_path=None if is_bp_audio else resolve_hrtf_sofa_path(shaders_dir, str(getattr(a, "hrtf_sofa_path", "") or "")),
@@ -1660,12 +1676,14 @@ def build_mpv_options(
             is_audio_only=is_audio_only,
             is_bluetooth_endpoint=is_bluetooth_endpoint,
             static_lufs_trim_db=0.0 if is_bp_audio else float(static_lufs_trim_db),
+            windows_gain_db=float(windows_gain_db) if ap_exclusive else 0.0,
         ),
         "lavfi-complex": build_audio_visualization_filter(cfg, is_audio_only),
         "audio-delay": 0.0 if is_bp_audio else float(a.audio_delay),
         "alang": [x.strip() for x in a.preferred_audio_langs if x.strip()],
         "volume-max": 200.0,
-        "volume": 100.0 if is_bp_audio else min(100.0, max(0.0, float(a.volume))),
+        # Audiophile Mode changes volume in its own 64-bit filter (mpv's integer volume has coarse steps)
+        "volume": 100.0 if (is_bp_audio or is_ap) else min(100.0, max(0.0, float(a.volume))),
         "mute": False if is_bp_audio else bool(a.muted),
         # Subtitles (primary + dual secondary + styling + HDR luminance + margins)
         "sub-auto": s.auto_load,

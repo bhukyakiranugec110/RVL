@@ -30,7 +30,7 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider, QWidget
 
 from rvl.ui.icons import draw_line_icon
 from rvl.ui.tokens import LiquidThemePalette, resolve_liquid_palette, ui_font
@@ -59,6 +59,9 @@ class LiquidMeshBackdrop(QWidget):
         self._drift_phase: float = 0.0
         self._reduce_motion: bool = self._palette.reduce_motion
         self._cached_blur_pm = QPixmap()
+        self._scaled_pm = QPixmap()
+        self._scaled_key: tuple | None = None
+        self._playing: bool = False
         self._mesh_img = QImage(192, 108, QImage.Format.Format_ARGB32_Premultiplied)
         self._last_render_key: tuple[int, str, bool] | None = None
         self._phase_tick: int = 0
@@ -67,10 +70,9 @@ class LiquidMeshBackdrop(QWidget):
         self._fade_anim.setDuration(800)
         self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
 
-        from rvl.ui.tokens import query_widget_refresh_hz
-
+        # The glow moves a few pixels a second, so a few steps a second look the same as 30 and cost far less.
         self._drift_timer = QTimer(self)
-        self._drift_timer.setInterval(33 if query_widget_refresh_hz(self) >= 110.0 else 50)
+        self._drift_timer.setInterval(160)
         self._drift_timer.timeout.connect(self._tick_drift)
 
     def _get_fade(self) -> float:
@@ -106,8 +108,14 @@ class LiquidMeshBackdrop(QWidget):
             self.update()
         self._sync_drift_timer()
 
+    def set_playing(self, playing: bool) -> None:
+        """Hold the glow still while the music is paused, so an idle player costs nothing."""
+        if playing != self._playing:
+            self._playing = playing
+            self._sync_drift_timer()
+
     def _sync_drift_timer(self) -> None:
-        if not self._reduce_motion and self.isVisible():
+        if self._playing and not self._reduce_motion and self.isVisible():
             if not self._drift_timer.isActive():
                 self._drift_timer.start()
         else:
@@ -125,7 +133,7 @@ class LiquidMeshBackdrop(QWidget):
         win = self.window()
         if win is not None and (win.isMinimized() or not win.isActiveWindow()):
             return
-        self._drift_phase = (self._drift_phase + 0.014) % (math.tau * 12.0)
+        self._drift_phase = (self._drift_phase + 0.056) % (math.tau * 12.0)
         self._phase_tick += 1
         self._last_render_key = None
         self.update()
@@ -180,14 +188,23 @@ class LiquidMeshBackdrop(QWidget):
         w, h = self.width(), self.height()
         if w <= 1 or h <= 1:
             return
-        pm = self._render_mesh_pixmap()
+        key = (w, h, self._phase_tick, self._fade_t, self._palette.preset_id, self._palette.is_light)
+        if self._last_render_key is None or key != self._scaled_key:
+            pm = self._render_mesh_pixmap()
+            # Half size is plenty for a blur and quarters the scaling work.
+            self._scaled_pm = pm.scaled(
+                max(2, w // 2), max(2, h // 2), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            # Rich contrast glaze in dark modes so neon album art stays moody & typography always hits >= 4.5:1
+            if not self._palette.is_light:
+                g = QPainter(self._scaled_pm)
+                g.fillRect(self._scaled_pm.rect(), QColor(8, 10, 16, 112 if self._palette.preset_id == "auto" else 76))
+                g.end()
+            self._scaled_key = key
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.drawPixmap(self.rect(), pm)
-        # Rich contrast glaze in dark modes so neon album art stays moody & typography always hits >= 4.5:1
-        if not self._palette.is_light:
-            glaze_alpha = 112 if self._palette.preset_id == "auto" else 76
-            p.fillRect(self.rect(), QColor(8, 10, 16, glaze_alpha))
+        r = _event.rect()
+        sx, sy = self._scaled_pm.width() / w, self._scaled_pm.height() / h
+        p.drawPixmap(QRectF(r), self._scaled_pm, QRectF(r.x() * sx, r.y() * sy, r.width() * sx, r.height() * sy))
         p.end()
 
 
@@ -225,6 +242,10 @@ class GlassPanel(QFrame):
 
     def set_palette_tokens(self, pal: LiquidThemePalette) -> None:
         self._palette = pal
+        self.update()
+
+    def set_radius(self, radius: int) -> None:
+        self._radius = int(radius)
         self.update()
 
     def enterEvent(self, event) -> None:
@@ -281,25 +302,49 @@ class GlassPanel(QFrame):
             p.fillPath(path, lift)
 
         # Rim border
-        border_col = QColor(17, 24, 39, 28) if pal.is_light else QColor(255, 255, 255, 36)
+        border_col = QColor(17, 24, 39, 28) if pal.is_light else QColor(255, 255, 255, 24)
         p.setPen(QPen(border_col, 1.0))
         p.drawPath(path)
 
-        # Specular inner top highlight rim
-        if not pal.reduce_transparency:
-            inset = rect.adjusted(1.0, 1.0, -1.0, -1.0)
-            hi_clip = QPainterPath()
-            hi_clip.addRect(QRectF(inset.left(), inset.top(), inset.width(), min(14.0, r * 0.65)))
-            hi_path = QPainterPath()
-            hi_path.addRoundedRect(inset, max(1.0, r - 1.0), max(1.0, r - 1.0))
-            p.save()
-            p.setClipPath(hi_clip)
-            hi_col = QColor(255, 255, 255, 205 if pal.is_light else 78)
-            p.setPen(QPen(hi_col, 1.0))
-            p.drawPath(hi_path)
-            p.restore()
-
         p.end()
+
+
+class WindowButtons(QWidget):
+    """Minimise, full screen and close. In a normal window the title bar has the first and last already."""
+
+    minimize_requested = Signal()
+    fullscreen_requested = Signal()
+    close_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.btn_min = GlassPillButton("", icon_name="minimize", circle=True, icon_size=15)
+        self.btn_full = GlassPillButton("", icon_name="fullscreen", circle=True, icon_size=15)
+        self.btn_close = GlassPillButton("", icon_name="close", circle=True, icon_size=15)
+        self.btn_min.setToolTip("Minimise")
+        self.btn_close.setToolTip("Close RVL")
+        for b, sig in (
+            (self.btn_min, self.minimize_requested),
+            (self.btn_full, self.fullscreen_requested),
+            (self.btn_close, self.close_requested),
+        ):
+            b.setFixedSize(36, 36)
+            b.clicked.connect(sig.emit)
+            lay.addWidget(b)
+        self.set_fullscreen(False)
+
+    def set_fullscreen(self, on: bool) -> None:
+        self.btn_min.setVisible(on)
+        self.btn_close.setVisible(on)
+        self.btn_full.set_icon_name("exit_fullscreen" if on else "fullscreen")
+        self.btn_full.setToolTip("Back to a window (Esc)" if on else "Full screen (F)")
+
+    def set_palette_tokens(self, pal: LiquidThemePalette) -> None:
+        for b in (self.btn_min, self.btn_full, self.btn_close):
+            b.set_palette_tokens(pal)
 
 
 class GlassPillButton(QPushButton):
@@ -312,10 +357,12 @@ class GlassPillButton(QPushButton):
         icon_name: str = "",
         primary: bool = False,
         circle: bool = False,
+        flat: bool = False,
         icon_size: int = 16,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(text, parent)
+        self._flat = bool(flat)  # no background or rim until hovered, pressed or on
         self._icon_name = icon_name
         self._primary = bool(primary)
         self._circle = bool(circle)
@@ -400,6 +447,8 @@ class GlassPillButton(QPushButton):
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         pal = self._palette
+        if not self.isEnabled():
+            p.setOpacity(0.35)
         w, h = float(self.width()), float(self.height())
         if self._pressed:
             p.translate(w * 0.5, h * 0.5)
@@ -454,9 +503,14 @@ class GlassPillButton(QPushButton):
                     bg = QColor(255, 255, 255, int(round(20 + 18 * self._hover_frac)))
                 fg = "#FFFFFF"
                 bdr = QColor(255, 255, 255, 72 if is_on else 42)
-            p.fillPath(path, bg)
-            p.setPen(QPen(bdr, 1.0))
-            p.drawPath(path)
+            if self._flat:
+                if not pal.is_light:
+                    bg.setAlpha(int(round((40 if is_on else 0) + 22 * self._hover_frac)))
+                p.fillPath(path, bg)
+            else:
+                p.fillPath(path, bg)
+                p.setPen(QPen(bdr, 1.0))
+                p.drawPath(path)
 
         txt = self.text()
         if self._icon_name and not txt:
@@ -476,6 +530,58 @@ class GlassPillButton(QPushButton):
             p.setPen(QColor(fg))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, txt)
 
+        p.end()
+
+
+class ElidedLabel(QLabel):
+    """Label that ends with "…" instead of being cut off or pushing its neighbours; text() stays complete."""
+
+    def __init__(self, text: str = "", *, max_lines: int = 1, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self._max_lines = max(1, int(max_lines))
+
+    def set_max_lines(self, n: int) -> None:
+        self._max_lines = max(1, int(n))
+        self.update()
+
+    def setText(self, text: str) -> None:
+        if text != self.text():
+            super().setText(text)
+            self.setToolTip(text)
+
+    def lines_for_width(self, width: int) -> list[str]:
+        fm, text = self.fontMetrics(), self.text()
+        if self._max_lines == 1 or fm.horizontalAdvance(text) <= width:
+            return [fm.elidedText(text, Qt.TextElideMode.ElideRight, width)]
+        lines: list[str] = []
+        words = text.split()
+        while words and len(lines) < self._max_lines - 1:
+            line = words.pop(0)
+            while words and fm.horizontalAdvance(f"{line} {words[0]}") <= width:
+                line += " " + words.pop(0)
+            lines.append(fm.elidedText(line, Qt.TextElideMode.ElideRight, width))
+        if words:
+            lines.append(fm.elidedText(" ".join(words), Qt.TextElideMode.ElideRight, width))
+        return lines
+
+    def height_for(self, width: int) -> int:
+        return self.fontMetrics().lineSpacing() * max(1, len(self.lines_for_width(width))) + 2
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().lineSpacing())
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 2, self.fontMetrics().lineSpacing() + 2)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setPen(self.palette().color(self.foregroundRole()))
+        lines = self.lines_for_width(self.width())
+        lh = self.fontMetrics().lineSpacing()
+        y = (self.height() - lh * len(lines)) / 2.0
+        for ln in lines:
+            p.drawText(QRectF(0, y, self.width(), lh), int(self.alignment().value) & 0x0F | 0x80, ln)
+            y += lh
         p.end()
 
 
@@ -623,6 +729,12 @@ class GlassVolumeSlider(QSlider):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(17, 24, 39, 36) if pal.is_light else QColor(255, 255, 255, 58))
         p.drawRoundedRect(QRectF(margin, cy - 2.2, track_w, 4.4), 2.2, 2.2)
+
+        # Small mark at 100 %, where the boost range starts
+        if self.minimum() < 100 < self.maximum():
+            mx = margin + track_w * (100 - self.minimum()) / float(self.maximum() - self.minimum())
+            p.setBrush(QColor(255, 255, 255, 110))
+            p.drawRoundedRect(QRectF(mx - 1.0, cy - 5.0, 2.0, 10.0), 1.0, 1.0)
 
         # Active track fill
         fill_w = max(4.0, track_w * ratio)

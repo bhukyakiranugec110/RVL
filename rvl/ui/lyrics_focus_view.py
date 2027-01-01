@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from rvl.engine.audio_metadata import ParsedLyrics
 from rvl.ui.icons import draw_line_icon
-from rvl.ui.liquid_glass import GlassPanel, GlassPillButton
+from rvl.ui.liquid_glass import GlassPanel, GlassPillButton, WindowButtons
 from rvl.ui.lyrics_widget import SyncedLyricsWidget
 from rvl.ui.seek_slider import format_timestamp
 from rvl.ui.tokens import LiquidThemePalette, resolve_liquid_palette, ui_font
@@ -223,9 +223,9 @@ class ImmersiveLyricsFocusView(QWidget):
         self.lbl_rem = QLabel("-0:00")
         self.lbl_rem.setFont(ui_font(12, 600, tabular=True))
 
-        self.btn_exit = GlassPillButton("", icon_name="collapse", icon_size=16)
+        self.btn_exit = GlassPillButton("", icon_name="close", icon_size=15)
         self.btn_exit.setFixedSize(34, 34)
-        self.btn_exit.setToolTip("Exit Lyrics Focus (Esc)")
+        self.btn_exit.setToolTip("Close full-screen lyrics (Esc)")
         self.btn_exit.clicked.connect(self.exit_requested.emit)
 
         tl.addWidget(self.btn_prev)
@@ -241,7 +241,15 @@ class ImmersiveLyricsFocusView(QWidget):
         cap_row.addStretch(1)
         root.addLayout(cap_row)
 
+        self.window_buttons = WindowButtons(self)
+
         self.apply_palette(self._palette)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        wb = self.window_buttons
+        wb.setGeometry(self.width() - 128, 12, 116, 36)
+        wb.raise_()
 
     def apply_palette(self, pal: LiquidThemePalette) -> None:
         self._palette = pal
@@ -250,6 +258,7 @@ class ImmersiveLyricsFocusView(QWidget):
         self.btn_prev.set_palette_tokens(pal)
         self.btn_next.set_palette_tokens(pal)
         self.btn_exit.set_palette_tokens(pal)
+        self.window_buttons.set_palette_tokens(pal)
         self.chip_synced.set_palette_tokens(pal)
         self.chip_duet.set_palette_tokens(pal)
         self.btn_play.set_light_mode(pal.is_light)
@@ -257,7 +266,6 @@ class ImmersiveLyricsFocusView(QWidget):
         self.hero_cover.set_reduce_motion(pal.reduce_motion)
         self.lyrics_widget.set_light_mode(pal.is_light)
         self.lyrics_widget.set_reduce_motion(pal.reduce_motion)
-        self.lyrics_widget.set_accent_color(pal.accent)
 
         self.title_lbl.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
         self.artist_lbl.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")

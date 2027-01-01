@@ -47,6 +47,7 @@ from rvl.config.settings import (
     apply_output_profile_to_audio,
     save_current_to_output_profile,
 )
+from rvl.engine.audiophile import set_audiophile_mode
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import (
@@ -69,9 +70,16 @@ from rvl.engine.option_mapper import (
 from rvl.engine.display_profiler import PANEL_CLASS_LABELS
 from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
+from rvl.ui.audiophile_page import AudiophilePage
 from rvl.ui.icons import parse_ui_color
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
+
+
+_BIT_PERFECT_BANNER = (
+    "Bit-Perfect Mode is active: Equalizer, Preamp, Compressor, Stereo Widener, Bass/Treble, Balance, "
+    "Normalizer, ReplayGain, and Visualizations are bypassed."
+)
 
 
 class EffectsDialog(QDialog):
@@ -263,6 +271,7 @@ class EffectsDialog(QDialog):
         # whole window with setWindowOpacity, which also washed out every label and control.
         self.setWindowOpacity(1.0)
         self._dlg_bg = dlg_bg
+        self.audiophile_page.set_tokens(tokens)
         self.update()
         if self.isVisible():
             self._sync_chrome()
@@ -867,13 +876,11 @@ class EffectsDialog(QDialog):
         self.audio_bp_banner_box = QWidget()
         bp_row = QHBoxLayout(self.audio_bp_banner_box)
         bp_row.setContentsMargins(0, 0, 0, 0)
-        self.audio_bp_banner = QLabel(
-            "Bit-Perfect Mode is active: Equalizer, Preamp, Compressor, Stereo Widener, Bass/Treble, Balance, Normalizer, ReplayGain, and Visualizations are bypassed."
-        )
+        self.audio_bp_banner = QLabel(_BIT_PERFECT_BANNER)
         self.audio_bp_banner.setObjectName("BannerInfo")
         self.audio_bp_banner.setWordWrap(True)
-        btn_disable_bp = QPushButton("Disable Bit-Perfect Mode")
-        btn_disable_bp.clicked.connect(self._disable_bit_perfect_mode)
+        self.btn_disable_bp = btn_disable_bp = QPushButton("Disable Bit-Perfect Mode")
+        btn_disable_bp.clicked.connect(self._on_audio_banner_button)
         bp_row.addWidget(self.audio_bp_banner, 1)
         bp_row.addWidget(btn_disable_bp)
         self.audio_bp_banner_box.setVisible(False)
@@ -1280,6 +1287,12 @@ class EffectsDialog(QDialog):
         misc_layout.addStretch(1)
         self.audio_subtabs.addTab(misc_page, "Tone, Output && Visuals")
 
+        # --- Subtab E: Audiophile Mode (neutral chain, sound path, parametric EQ, DAC formats) ---
+        self.audiophile_page = AudiophilePage(self.config, self.mpv_ctrl)
+        self.audiophile_page.changed.connect(self._on_audiophile_changed)
+        self.audio_subtabs.addTab(self.audiophile_page, "Audiophile")
+        self.audio_subtabs.currentChanged.connect(lambda _i: self._update_audio_banner())
+
         layout.addWidget(self.audio_subtabs)
 
         # Shared Save & Live DSP verification bar across all Audio Effects subtabs
@@ -1646,7 +1659,8 @@ class EffectsDialog(QDialog):
 
             # Audio tab
             is_bp = a.bit_perfect or v.profile == "bit_perfect"
-            self.audio_bp_banner_box.setVisible(is_bp)
+            self._update_audio_banner()
+            self.audiophile_page.refresh()
             ep = self.mpv_ctrl.get_audio_endpoint_info()
             ep_kind = "Bluetooth A2DP" if ep.is_bluetooth else ("Headphones / AUX" if ep.is_headphones else "Speakers")
             self.lbl_endpoint_info.setText(
@@ -2094,6 +2108,35 @@ class EffectsDialog(QDialog):
                     self.config_applied.emit()
         except Exception as exc:
             QMessageBox.warning(self, "Import Failed", str(exc))
+
+    def _update_audio_banner(self) -> None:
+        """Say why the ordinary effects are silent while Bit-Perfect or Audiophile Mode is on."""
+        a = self.config.audio
+        is_bp = a.bit_perfect or self.config.video.profile == "bit_perfect"
+        on_page = self.audio_subtabs.currentIndex() == self.audio_subtabs.count() - 1
+        if is_bp:
+            self.audio_bp_banner.setText(_BIT_PERFECT_BANNER)
+            self.btn_disable_bp.setText("Disable Bit-Perfect Mode")
+        else:
+            what = "music and video" if a.audiophile_scope == "all" else "music"
+            self.audio_bp_banner.setText(f"Audiophile Mode is on, so the effects on this page are paused for {what}.")
+            self.btn_disable_bp.setText("Turn Off Audiophile Mode")
+        self.audio_bp_banner_box.setVisible(is_bp or (a.audiophile_mode and not on_page))
+
+    def _on_audio_banner_button(self) -> None:
+        if self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect":
+            self._disable_bit_perfect_mode()
+            return
+        set_audiophile_mode(self.config, False)
+        self.refresh_from_config()
+        self.config_applied.emit()
+
+    def _on_audiophile_changed(self) -> None:
+        self._update_audio_banner()
+        self._emit_audio_applied()
+
+    def show_audiophile_page(self) -> None:
+        self.audio_subtabs.setCurrentIndex(self.audio_subtabs.count() - 1)
 
     def _disable_bit_perfect_mode(self) -> None:
         self.config.audio.bit_perfect = False
@@ -2646,6 +2689,9 @@ class EffectsDialog(QDialog):
         a = self.config.audio
         if a.bit_perfect or self.config.video.profile == "bit_perfect":
             self.lbl_audio_live_status.setText("Bypassed: Bit-Perfect Mode is ON")
+            return
+        if hasattr(self.mpv_ctrl, "is_audiophile_active") and self.mpv_ctrl.is_audiophile_active() is True:
+            self.lbl_audio_live_status.setText(f"Audiophile Mode: {self.mpv_ctrl.get_sound_path().label}")
             return
         if a.hdmi_passthrough:
             self.lbl_audio_live_status.setText("Bypassed: HDMI Passthrough is ON")

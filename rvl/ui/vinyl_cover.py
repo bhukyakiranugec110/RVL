@@ -106,7 +106,7 @@ class HeroCoverWidget(QWidget):
         return QSize(120, 120)
 
     def set_display_size(self, art_px: int) -> None:
-        clean = max(120, min(320, int(art_px)))
+        clean = max(96, min(440, int(art_px)))
         if clean != self._art_size:
             self._art_size = clean
             total = self._art_size + self._margin_glow * 2
@@ -150,7 +150,7 @@ class HeroCoverWidget(QWidget):
             self._scale_anim.setStartValue(self._scale_val)
             self._scale_anim.setEndValue(target_s)
             self._scale_anim.start()
-        else:
+        elif self._scale_val != target_s and self._scale_anim.state() != QPropertyAnimation.State.Running:
             self._scale_val = target_s
             self.update()
 
@@ -198,6 +198,15 @@ class HeroCoverWidget(QWidget):
             self._paint_rounded_art(p, w, h)
         p.end()
 
+    def _scaled_cover(self, w: int, h: int) -> QPixmap:
+        key = (self._pixmap.cacheKey(), w, h)
+        if getattr(self, "_scaled_key", None) != key:
+            self._scaled_key = key
+            self._scaled_pm = self._pixmap.scaled(
+                w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
+            )
+        return self._scaled_pm
+
     def _paint_rounded_art(self, p: QPainter, w: float, h: float) -> None:
         m = float(self._margin_glow)
         rect = QRectF(m, m - 4.0, w - 2.0 * m, h - 2.0 * m)
@@ -226,12 +235,7 @@ class HeroCoverWidget(QWidget):
         p.save()
         p.setClipPath(path)
         if not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(
-                int(rect.width()),
-                int(rect.height()),
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+            scaled = self._scaled_cover(int(rect.width()), int(rect.height()))
             sx = rect.x() + (rect.width() - scaled.width()) * 0.5
             sy = rect.y() + (rect.height() - scaled.height()) * 0.5
             p.drawPixmap(QPointF(sx, sy), scaled)

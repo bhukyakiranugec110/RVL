@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from rvl.engine.dll_loader import get_resource_path
+from rvl.ui.liquid_glass import GlassPillButton
 from rvl.ui.material import window_material
 from rvl.ui.tokens import ui_font
 
@@ -33,12 +34,28 @@ class IdleLogoView(QWidget):
     context_menu_requested = Signal(object)
     mouse_moved = Signal()
     mouse_left = Signal()
+    open_file_requested = Signal()
+    open_folder_requested = Signal()
+    now_playing_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self._logo = self._load_logo_pixmap()
+        self.btn_open_file = GlassPillButton("Open File", icon_name="play", icon_size=15, parent=self)
+        self.btn_open_folder = GlassPillButton("Open Folder", icon_name="folder", icon_size=15, parent=self)
+        self.btn_now_playing = GlassPillButton("Back to Now Playing", icon_name="songs", icon_size=15, parent=self)
+        self.btn_now_playing.hide()
+        for btn, sig in (
+            (self.btn_open_file, self.open_file_requested),
+            (self.btn_open_folder, self.open_folder_requested),
+            (self.btn_now_playing, self.now_playing_requested),
+        ):
+            btn.setFont(ui_font(12, QFont.Weight.DemiBold))
+            btn.setFixedHeight(36)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(sig.emit)
         self._glow_accent = QColor("#38BDF8")
         self._glow_secondary = QColor("#4F46E5")
         self._base_hex = "#080A10"
@@ -50,6 +67,30 @@ class IdleLogoView(QWidget):
         self._glow_secondary = QColor(secondary)
         self._light_mode = bool(is_light)
         self.update()
+
+    def set_now_playing(self, title: str) -> None:
+        """A song is playing behind this screen (empty: nothing is)."""
+        self.btn_now_playing.setVisible(bool(title))
+        self.btn_now_playing.setToolTip(title)
+        self._place_buttons()
+
+    def _logo_rect(self) -> tuple[float, float]:
+        """Size and top of the logo; it sits a little higher to leave room for the buttons."""
+        w, h = float(self.width()), float(self.height())
+        dim = int(max(72.0, min(192.0, min(w, h) * 0.26)))
+        return dim, max(28.0, (h - dim) * 0.5 - 24.0 - min(44.0, h * 0.09))
+
+    def _place_buttons(self) -> None:
+        dim, top = self._logo_rect()
+        btns = [b for b in (self.btn_now_playing, self.btn_open_file, self.btn_open_folder) if not b.isHidden()]
+        x = (self.width() - sum(b.sizeHint().width() for b in btns) - 10 * (len(btns) - 1)) // 2
+        for b in btns:
+            b.setGeometry(x, int(top + dim + 78), b.sizeHint().width(), 36)
+            x += b.width() + 10
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_buttons()
 
     @staticmethod
     def _load_logo_pixmap() -> QPixmap:
@@ -93,9 +134,8 @@ class IdleLogoView(QWidget):
         g2.setColorAt(1.0, c2e)
         painter.fillRect(self.rect(), g2)
 
-        logo_dim = int(max(96.0, min(192.0, min(w, h) * 0.28)))
+        logo_dim, cy = self._logo_rect()
         cx = (w - logo_dim) * 0.5
-        cy = (h - logo_dim) * 0.5 - 24.0
         if not self._logo.isNull():
             scaled = self._logo.scaled(
                 logo_dim,

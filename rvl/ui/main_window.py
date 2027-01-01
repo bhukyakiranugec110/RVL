@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import time
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QPlainTextEdit,
     QSizePolicy,
@@ -68,8 +70,10 @@ from rvl.config.settings import (
 from rvl.engine.audio_metadata import AudioDetails, ParsedLyrics
 from rvl.engine.content_classifier import ContentCategory, ContentClassification, classify_media
 from rvl.engine.dll_loader import get_resource_path
+from rvl.engine.audiophile import log_freqs, peq_response_db, set_audiophile_mode
+from rvl.engine.dac_probe import read_windows_volume_db
 from rvl.engine.mpv_controller import MpvController
-from rvl.engine.option_mapper import apply_quality_profile_to_config
+from rvl.engine.option_mapper import apply_quality_profile_to_config, eq_frequencies_for_mode
 from rvl.engine.track_formatter import format_audio_track_label
 from rvl.engine.win32_display import invalidate_display_caches, query_windows_hdr_info, set_sleep_inhibition
 from rvl.engine.win32_shell import (
@@ -104,6 +108,7 @@ from rvl.ui.ios_video_overlays import (
 )
 from rvl.ui.library_view import LibraryView
 from rvl.ui.material import SOLID_BG, MaterialRoot, window_material
+from rvl.ui.music_lists import add_menu_item, clean_names
 from rvl.ui.music_mini_card import MusicMiniCard
 from rvl.ui.pip_overlay import PipMiniControls
 from rvl.ui.playlist_panel import PlaylistPanel
@@ -269,6 +274,7 @@ class MainWindow(QMainWindow):
         self._content_auto_was_on: bool = bool(self.config.audio.content_auto_mode)
         self._last_classification: ContentClassification | None = None
         self._sleep_timer_remaining_sec: int = 0
+        self._device_name_cache: tuple[str, str] = ("", "")
 
         set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
         self._seen_os_transparency: bool = os_prefers_transparency()
@@ -633,6 +639,7 @@ class MainWindow(QMainWindow):
         self._active_ios_popup_tag: str = ""
         self._last_ios_popup_closed: tuple[str, float] = ("", 0.0)
         self._ios_menu_alt_pinned = False
+        self._home_active = False  # the home screen is in front while a song plays on
         self._alt_chord_used = False
         self._ios_hide_timer = QTimer(self)
         self._ios_hide_timer.setSingleShot(True)
@@ -688,7 +695,24 @@ class MainWindow(QMainWindow):
         self.audio_view.queue_move_requested.connect(self._on_playlist_reordered)
         self.audio_view.queue_remove_requested.connect(self._on_playlist_remove)
         self.audio_view.browse_folders_requested.connect(self.open_multi_folder_picker)
-        self.audio_view.navigate_library_requested.connect(self._open_library_music_section)
+        self.audio_view.home_requested.connect(self.go_home)
+        self.audio_view.open_menu_requested.connect(self._show_music_open_menu)
+        self.audio_view.more_menu_requested.connect(self._show_music_more_menu)
+        self.audio_view.fullscreen_requested.connect(self.toggle_fullscreen)
+        self.audio_view.minimize_requested.connect(self._minimize_window)
+        self.audio_view.close_requested.connect(self.close)
+        self.audio_view.present_menu = self._present_music_menu
+        self.audio_view.browse_page.present_menu = self._present_music_menu
+        self.idle_logo_view.open_file_requested.connect(self.open_file)
+        self.idle_logo_view.open_folder_requested.connect(self._open_folder_now)
+        self.idle_logo_view.now_playing_requested.connect(self.show_music)
+        browse = self.audio_view.browse_page
+        browse.provider = self._music_library_rows
+        browse.play_tracks_requested.connect(self._play_music_tracks)
+        browse.shuffle_tracks_requested.connect(self._shuffle_music_tracks)
+        browse.play_next_requested.connect(self._enqueue_paths_next)
+        browse.enqueue_requested.connect(lambda paths: self.open_external_targets(paths, replace=False))
+        browse.favorite_requested.connect(self._set_track_favorite)
         self.audio_view.open_effects_requested.connect(lambda: self.open_effects_dialog(1))
         self.audio_view.switch_eq_preset_requested.connect(self._apply_quick_eq_preset)
         self.audio_view.toggle_mini_card_requested.connect(self.toggle_music_mini_card)
@@ -698,8 +722,9 @@ class MainWindow(QMainWindow):
         self.audio_view.cover_style_changed.connect(self._on_cover_style_changed)
         self.audio_view.right_tab_changed.connect(self._on_music_right_tab_changed)
         self.audio_view.sidebar_toggled.connect(self._on_music_sidebar_toggled)
-        self.audio_view.output_device_requested.connect(lambda: self.open_effects_dialog(1))
-        self.audio_view.sleep_timer_requested.connect(self.open_sleep_timer_dialog)
+        self.audio_view.output_device_requested.connect(self._show_music_device_menu)
+        self.audio_view.sound_details_requested.connect(self.open_audiophile_page)
+        self.audio_view.sleep_timer_requested.connect(self._show_sleep_menu)
         self.audio_view.appearance_palette_changed.connect(self._on_audio_palette_changed)
 
         self.music_mini_card.play_pause_requested.connect(self.toggle_play_pause)
@@ -793,6 +818,9 @@ class MainWindow(QMainWindow):
 
         self.library_view.play_requested.connect(self._play_from_library)
         self.library_view.add_to_playlist_requested.connect(lambda p: self.open_external_targets([p], replace=False))
+        self.library_view.now_playing_requested.connect(self._back_to_now_playing)
+        self.audio_view.browse_page.add_folder_requested.connect(self.library_view._add_watched_folder)
+        self.library_view.scan_updated.connect(self.audio_view.browse_page.show_scan)
         self.library_view.play_batch_requested.connect(lambda paths: self.open_external_targets(paths, replace=True))
         self.library_view.play_next_batch_requested.connect(self._enqueue_paths_next)
         self.library_view.enqueue_batch_requested.connect(lambda paths: self.open_external_targets(paths, replace=False))
@@ -903,6 +931,9 @@ class MainWindow(QMainWindow):
         ):
             m_vis.addAction(vlbl, lambda checked=False, v=vid: self._set_visualization(v))
         m_audio.addSeparator()
+        self.act_audiophile = m_audio.addAction("Audiophile Mode", self._toggle_audiophile_mode)
+        self.act_audiophile.setCheckable(True)
+        m_audio.addAction("Sound Path, Parametric EQ && DAC...", self.open_audiophile_page)
         self.act_bit_perfect = m_audio.addAction("Bit-Perfect Mode (WASAPI Exclusive)", self._toggle_bit_perfect_audio)
         self.act_bit_perfect.setCheckable(True)
         self.act_hdmi_passthrough = m_audio.addAction("HDMI Bitstream Passthrough (AC3/DTS/TrueHD)", self._toggle_hdmi_passthrough)
@@ -1218,7 +1249,7 @@ class MainWindow(QMainWindow):
             "audio_delay_minus": lambda: self._adjust_audio_delay(-0.01),
             "audio_delay_plus": lambda: self._adjust_audio_delay(0.01),
             "fullscreen": self.toggle_fullscreen,
-            "exit_fullscreen": self.exit_fullscreen,
+            "exit_fullscreen": self._on_escape,
             "pip_toggle": self.toggle_pip,
             "cycle_aspect": self._cycle_aspect,
             "cycle_crop": self._cycle_crop,
@@ -1347,6 +1378,22 @@ class MainWindow(QMainWindow):
             )
             self.ios_top_bar.set_track_info(title)
 
+    def _sound_curve(self, bit_perfect: bool, audiophile: bool) -> tuple[str, list[tuple[float, float]], bool]:
+        """Name, (Hz, dB) points and on/off of the equalizer that is really shaping the sound."""
+        a = self.config.audio
+        if bit_perfect:
+            return "Bit-Perfect (no EQ)", [], False
+        if audiophile:
+            if not (a.peq_enabled and a.peq_bands):
+                return "Audiophile Mode (no EQ)", [], False
+            freqs = log_freqs(72)
+            return "Audiophile EQ", list(zip(freqs, peq_response_db(a.peq_bands, freqs))), True
+        if not a.eq_enabled:
+            return "Equalizer Off", [], False
+        passes = 2.0 if a.eq_2pass else 1.0
+        freqs = eq_frequencies_for_mode(a.eq_bands_count, a.eq_freq_mode)
+        return a.eq_preset_name or "Custom", [(float(f), float(g) * passes) for f, g in zip(freqs, a.eq_bands)], True
+
     def _sync_ui_from_config(self) -> None:
         self._sync_bars_state()
         fav = False
@@ -1363,13 +1410,15 @@ class MainWindow(QMainWindow):
             "MUSIC AUDIO" if (cur and cur.is_audio_only) else "VIDEO"
         )
         is_bp = self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect"
-        eq_name = "Bit-Perfect Bypass" if is_bp else (self.config.audio.eq_preset_name if self.config.audio.eq_enabled else "Flat (EQ Off)")
+        is_ap = self.mpv.is_audiophile_active()
+        eq_name = "Bit-Perfect Bypass" if is_bp else "Audiophile Mode" if is_ap else (self.config.audio.eq_preset_name if self.config.audio.eq_enabled else "Flat (EQ Off)")
         self.audio_view.set_content_and_device_badges(
             content_label=f"{cat_lbl} • {eq_name}",
             eq_preset=self.config.audio.eq_preset_name,
-            device_label=f"Profile: {'Headphones' if self.config.audio.active_output_profile == 'headphones' else 'Speakers'}",
+            device_label=self._output_device_name(),
             eq_engine="FIR" if (self.config.audio.eq_engine in ("auto", "fir") and (cur and cur.is_audio_only)) else "IIR",
         )
+        self.audio_view.set_sound_curve(*self._sound_curve(is_bp, is_ap))
         if hasattr(self, "act_music_mini"):
             self.act_music_mini.setChecked(self.music_mini_card.isVisible())
         self._sync_audio_queue_ui()
@@ -1377,6 +1426,7 @@ class MainWindow(QMainWindow):
         self.act_touch_mode.setChecked(self.config.interface.touch_mode)
         self.act_private_mode.setChecked(self.config.interface.private_mode)
         self.act_bit_perfect.setChecked(self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect")
+        self.act_audiophile.setChecked(self.config.audio.audiophile_mode)
         self.act_hdmi_passthrough.setChecked(self.config.audio.hdmi_passthrough)
         self.act_unscaled.setChecked(self.config.video.unscaled)
         self.act_hflip.setChecked(self.config.video.hflip)
@@ -1463,6 +1513,7 @@ class MainWindow(QMainWindow):
 
     def open_external_targets(self, targets: list[str], replace: bool = True) -> None:
         if replace:
+            self._home_active = False
             self._persist_current_resume()
             self.playlist.clear()
         first_new_idx = len(self.playlist.items)
@@ -1501,12 +1552,71 @@ class MainWindow(QMainWindow):
             {
                 "path": it.path,
                 "title": it.title,
-                "artist": "",
+                "artist": str((it.metadata or {}).get("artist") or ""),
                 "duration": it.duration or 0.0,
             }
             for it in self.playlist.items
         ]
-        self.audio_view.set_queue_items(entries, self.playlist.current_index)
+        self.audio_view.set_queue_items(entries, self.playlist.current_index, self._peek_next_index())
+
+    def _peek_next_index(self) -> int | None:
+        """The song "Next" would play, without disturbing the shuffle order."""
+        pm = self.playlist
+        order = pm._shuffle_order if pm.shuffle and len(pm._shuffle_order) == len(pm.items) else None
+        if pm.shuffle and pm.repeat_mode == "all" and order and pm.current_index == order[-1]:
+            return None  # a fresh shuffle is drawn at that point
+        return pm.next_index(manual=True)
+
+    def _music_library_rows(self) -> list[dict]:
+        """Every song RVL knows: the library plus whatever is in the queue."""
+        rows = [
+            {
+                "path": r.path, "title": r.title, "artist": r.artist, "album": r.album,
+                "duration": r.duration, "favorite": r.is_favorite, "added": r.date_added,
+            }
+            for r in self.db.query_library_items(media_type_filter="audio")
+        ]
+        known = {r["path"].lower() for r in rows}
+        for it in self.playlist.items:
+            if it.is_audio_only and "://" not in it.path and it.path.lower() not in known:
+                known.add(it.path.lower())
+                info = self.audio_view.track_info.info(it.path)
+                rows.append({
+                    "path": it.path, "title": (info.title if info else "") or it.title,
+                    "artist": info.artist if info else "", "album": info.album if info else "",
+                    "duration": it.duration or (info.duration if info else 0.0), "favorite": False, "added": 0.0,
+                })
+        return rows
+
+    def _play_music_tracks(self, paths: list[str], start: int) -> None:
+        """Queue *paths* and start at the chosen song, staying on the page it was picked from."""
+        items = [PlaylistItem(path=p) for p in paths if Path(p).is_file()]
+        if not items:
+            self.mpv.show_osd("That file is no longer there")
+            return
+        wanted = paths[max(0, min(start, len(paths) - 1))]
+        self._persist_current_resume()
+        self.playlist.clear()
+        self.playlist.items.extend(items)
+        idx = next((i for i, it in enumerate(items) if it.path == wanted), 0)
+        self.playlist.current_index = idx
+        self.playlist._rebuild_shuffle()
+        self.play_index(idx)
+        self._persist_playlists_to_db()
+
+    def _shuffle_music_tracks(self, paths: list[str]) -> None:
+        import random
+
+        self.playlist.set_shuffle(True)
+        self.config.playlist.shuffle = True
+        self.store.save(self.config)
+        self._play_music_tracks(paths, random.randrange(len(paths)))
+
+    def _set_track_favorite(self, path: str, fav: bool) -> None:
+        if not self.config.interface.private_mode:
+            self.db.set_favorite(path, fav)
+        self._sync_ui_from_config()
+        self.audio_view.browse_page.reload()
 
     def _enqueue_paths_next(self, paths: list[str]) -> None:
         if not paths:
@@ -1636,16 +1746,20 @@ class MainWindow(QMainWindow):
         self.config.interface.recent_files = rec[:20]
         update_windows_jump_list(self.config.interface.recent_files)
 
-    def _populate_recent_menu(self) -> None:
-        self.recent_menu.clear()
+    def _populate_recent_menu(self, menu: QMenu | None = None) -> None:
+        menu = menu or self.recent_menu
+        menu.clear()
         if not self.config.interface.recent_files:
-            act = self.recent_menu.addAction("(Empty)")
+            act = menu.addAction("(Empty)")
             act.setEnabled(False)
             return
         for p in self.config.interface.recent_files:
-            self.recent_menu.addAction(p, lambda checked=False, fp=p: self.open_external_targets([fp], replace=True))
-        self.recent_menu.addSeparator()
-        self.recent_menu.addAction("Clear Recent", self.config.interface.recent_files.clear)
+            name = Path(p).name or p
+            name = name if len(name) <= 64 else name[:40] + "…" + name[-20:]
+            act = menu.addAction(name.replace("&", "&&"), lambda checked=False, fp=p: self.open_external_targets([fp], replace=True))
+            act.setToolTip(p)
+        menu.addSeparator()
+        menu.addAction("Clear Recent", self.config.interface.recent_files.clear)
 
     def play_index(self, idx: int) -> None:
         if not (0 <= idx < len(self.playlist.items)):
@@ -1657,6 +1771,9 @@ class MainWindow(QMainWindow):
         start_pos = 0.0
         if self.config.interface.resume_playback != "never" and item.start_time is None and not self.config.interface.private_mode:
             saved = self.playlist.get_resume_position(item)
+            # Songs start at the beginning; only long audio (podcasts, audiobooks, mixes) picks up where it stopped.
+            if item.is_audio_only and max(saved, item.duration or 0.0) < 1200.0:
+                saved = 0.0
             if saved >= 5.0:
                 if self.config.interface.resume_playback == "always":
                     start_pos = saved
@@ -1744,6 +1861,8 @@ class MainWindow(QMainWindow):
         self._hdr_banner_expired = False
         self._showing_hdr_popup = False
         self.hdr_banner.setVisible(False)
+        self._home_active = False
+        self.idle_logo_view.set_now_playing("")
         self._sync_bars_state()
         if not self._library_active:
             self.media_stack.setCurrentWidget(self.idle_logo_view)
@@ -2092,6 +2211,8 @@ class MainWindow(QMainWindow):
         if self._library_active:
             return
         if self._idle:
+            self._home_active = False
+            self.idle_logo_view.set_now_playing("")
             self.media_stack.setCurrentWidget(self.idle_logo_view)
             self._sync_floating_control_bar_visibility()
             return
@@ -2106,16 +2227,21 @@ class MainWindow(QMainWindow):
             is_audio
             and self.config.audio.visualization != "none"
             and not (self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect")
+            and not self.mpv.is_audiophile_active()
         )
-        if is_audio and not vis_active:
+        if is_audio and self._home_active:
+            self.media_stack.setCurrentWidget(self.idle_logo_view)
+            self._refresh_audio_view()
+        elif is_audio and not vis_active:
             self.media_stack.setCurrentWidget(self.audio_view)
             self._refresh_audio_view()
         else:
+            self._home_active = False
             self.media_stack.setCurrentWidget(self.video_surface)
         self._sync_floating_control_bar_visibility()
 
     def _refresh_audio_view(self) -> None:
-        if self.media_stack.currentWidget() is not self.audio_view:
+        if not self._music_in_front() and not self._home_active:
             return
         item = self.playlist.current_item()
         media_path = item.path if item else ""
@@ -2129,10 +2255,16 @@ class MainWindow(QMainWindow):
             metadata=self._current_meta,
             audio_params=ap,
             audio_codec=str(self.mpv.get_prop("audio-codec", "") or ""),
-            bit_perfect=(self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect"),
+            bit_perfect=(
+                self.config.audio.bit_perfect
+                or self.config.video.profile == "bit_perfect"
+                or (self.mpv.is_audiophile_active() and self.mpv.get_sound_path().verdict == "perfect")
+            ),
             track_bit_depth=int(snap.get("track_bit_depth") or 0),
             track_bitrate_bps=int(snap.get("track_bitrate_bps") or 0),
         )
+        if self._home_active:
+            self.idle_logo_view.set_now_playing(self.audio_view.current_title_artist()[0])
         self._sync_ui_from_config()
         if media_path and not self._idle:
             self._start_audio_analysis_if_needed(media_path)
@@ -2151,9 +2283,7 @@ class MainWindow(QMainWindow):
             try:
                 wf = json.loads(rec.waveform_json)
                 peaks = wf.get("peaks") or []
-                spec_seq = wf.get("spec") or []
                 if peaks:
-                    self.audio_view.set_audio_waveform(peaks, spec_seq, self._duration or rec.duration)
                     need_waveform = False
                     self._apply_cached_static_lufs_trim(rec.integrated_lufs)
             except Exception:
@@ -2202,9 +2332,10 @@ class MainWindow(QMainWindow):
             sample_rate=int(details.sample_rate or 0),
             codec=str(details.codec or ""),
         )
+        shown_title, shown_artist = self.audio_view.current_title_artist()
         self.music_mini_card.set_track_info(
-            title=details.title or item.title,
-            artist=details.artist or "Unknown Artist",
+            title=shown_title,
+            artist=shown_artist,
             cover_pm=self.audio_view.current_cover_pixmap(),
             accent_hex=self.audio_view.current_accent_hex(),
         )
@@ -2251,8 +2382,6 @@ class MainWindow(QMainWindow):
             return
         item = self.playlist.current_item()
         if item and item.path == path:
-            if peaks:
-                self.audio_view.set_audio_waveform(peaks, spec_seq, self._duration or dur)
             if isinstance(lufs, (int, float)):
                 self._apply_cached_static_lufs_trim(float(lufs))
 
@@ -2408,10 +2537,17 @@ class MainWindow(QMainWindow):
     def _is_ios_video_style(self) -> bool:
         return getattr(self.config.interface, "app_style", "windows") == "ios"
 
-    def _current_video_tokens(self) -> VideoStyleTokens:
+    def _music_in_front(self) -> bool:
+        return self.media_stack.currentWidget() is self.audio_view
+
+    def _effects_tokens(self) -> VideoStyleTokens:
+        """Look of the effects windows and music menus: always iOS over the music player."""
+        return self._current_video_tokens("ios" if self._music_in_front() else None)
+
+    def _current_video_tokens(self, style: str | None = None) -> VideoStyleTokens:
         ic = self.config.interface
         return resolve_video_style_tokens(
-            getattr(ic, "app_style", "windows"),
+            style or getattr(ic, "app_style", "windows"),
             reduce_transparency=bool(getattr(ic, "reduce_transparency", False)),
             reduce_motion=bool(getattr(ic, "reduce_motion", False)),
             is_light=False,
@@ -2453,12 +2589,13 @@ class MainWindow(QMainWindow):
             and not self._minimal_mode
             and not self._fs_transitioning
             and not self._should_show_ios_video_ui()
+            and not self._music_in_front()  # music has its own menu button
         )
 
     def _sync_menubar_clearance(self, px: int) -> None:
         pad = max(0, int(px))
         if hasattr(self, "audio_view") and hasattr(self.audio_view, "_np_root_layout"):
-            self.audio_view._np_root_layout.setContentsMargins(20, 20 + pad, 20, 20)
+            self.audio_view.set_top_clearance(pad)
         if hasattr(self, "library_view") and hasattr(self.library_view, "_root_layout"):
             self.library_view._root_layout.setContentsMargins(10, 10 + pad, 10, 78)
         if hasattr(self, "playlist_panel") and hasattr(self.playlist_panel, "_root_layout"):
@@ -2787,6 +2924,16 @@ class MainWindow(QMainWindow):
             if not self._hdr_banner_expired:
                 self._hdr_banner_check_timer.start(50)
 
+    def _on_escape(self) -> None:
+        """One step back: full-screen lyrics first, then full screen."""
+        if self._music_in_front() and self.audio_view.is_lyrics_focus_active():
+            self.audio_view.exit_lyrics_focus()
+        else:
+            self.exit_fullscreen()
+
+    def _minimize_window(self) -> None:
+        self.setWindowState(self.windowState() | Qt.WindowState.WindowMinimized)  # comes back as it was
+
     def enter_fullscreen(self) -> None:
         if self._is_fullscreen:
             return
@@ -2795,6 +2942,7 @@ class MainWindow(QMainWindow):
         gen = self._fs_transition_gen
 
         self._is_fullscreen = True
+        self.audio_view.set_fullscreen(True)
         self._fs_transitioning = True
         self.mpv.set_transitioning(True)
         self._fs_hide_timer.stop()
@@ -2834,6 +2982,7 @@ class MainWindow(QMainWindow):
         gen = self._fs_transition_gen
 
         self._is_fullscreen = False
+        self.audio_view.set_fullscreen(False)
         self._fs_transitioning = True
         self.mpv.set_transitioning(True)
         self._fs_hide_timer.stop()
@@ -3192,6 +3341,10 @@ class MainWindow(QMainWindow):
                 self._toggle_ios_menu_capsule()
                 event.accept()
                 return True
+        if isinstance(event, QKeyEvent) and self._music_in_front() and self._alt_tapped(event):
+            self._show_music_more_menu()
+            event.accept()
+            return True
         if (
             not self._is_fullscreen
             and event.type() == QEvent.Type.KeyPress
@@ -3205,11 +3358,38 @@ class MainWindow(QMainWindow):
             return True
         return super().eventFilter(watched, event)
 
+    def _alt_tapped(self, event: QKeyEvent) -> bool:
+        """True when Alt was pressed and released on its own."""
+        if event.isAutoRepeat():
+            return False
+        if event.type() == QEvent.Type.KeyPress:
+            self._alt_chord_used = event.key() != Qt.Key.Key_Alt
+            return False
+        if event.type() != QEvent.Type.KeyRelease or event.key() != Qt.Key.Key_Alt or self._alt_chord_used:
+            return False
+        self._alt_chord_used = True  # the same release reaches this filter once per receiver
+        return True
+
+    def go_home(self) -> None:
+        """Leave the music player for the home screen; the song plays on."""
+        self._library_active = False
+        self.act_library.setChecked(False)
+        self._home_active = not self._idle
+        self.audio_view.exit_lyrics_focus()
+        self._update_media_surface_mode()
+
+    def show_music(self) -> None:
+        self._home_active = False
+        self._library_active = False
+        self.act_library.setChecked(False)
+        self._update_media_surface_mode()
+
     def toggle_library_view(self) -> None:
         show_lib = self.media_stack.currentWidget() is not self.library_view
         self._library_active = show_lib
         self.act_library.setChecked(show_lib)
         if show_lib:
+            self.library_view.btn_now_playing.setVisible(not self._idle)
             self.library_view.refresh_cards()
             self.media_stack.setCurrentWidget(self.library_view)
             self._sync_floating_control_bar_visibility()
@@ -3379,10 +3559,11 @@ class MainWindow(QMainWindow):
         self.status_popup.apply_video_tokens(tok)
         for ov in (self.ios_scrim, self.ios_top_bar, self.ios_dock, self.ios_menu_capsule, self.ios_toast, self.ios_hud):
             ov.apply_video_tokens(tok, allow_topmost=self._is_fullscreen or self._is_always_on_top())
+        fx_tok = self._effects_tokens()
         if self._effects_dialog is not None and hasattr(self._effects_dialog, "apply_video_tokens"):
-            self._effects_dialog.apply_video_tokens(tok)
+            self._effects_dialog.apply_video_tokens(fx_tok)
         if self._quick_effects is not None:
-            self._quick_effects.apply_video_tokens(tok)
+            self._quick_effects.apply_video_tokens(fx_tok)
         self._sync_floating_control_bar_visibility()
 
     def _position_ios_menu_capsule(self, area: QRect) -> QRect:
@@ -3619,8 +3800,8 @@ class MainWindow(QMainWindow):
             if sub.isSeparator():
                 pop.add_separator()
             elif sub.text():
-                lbl = sub.text().replace("&&", "&").replace("&", "")
-                ico = ""
+                lbl = re.sub(r"&(\S)", r"\1", sub.text())  # "&File" → "File", "A && B" and "A & B" → "A & B"
+                ico = str(sub.property("icon_name") or "")
                 child_menu = sub.menu()
                 if child_menu is not None:
                     pop.add_item(
@@ -4073,6 +4254,7 @@ class MainWindow(QMainWindow):
         cur = self.playlist.repeat_mode
         self.playlist.repeat_mode = modes[(modes.index(cur) + 1) % len(modes)]
         self.config.playlist.repeat_mode = self.playlist.repeat_mode
+        self.store.save(self.config)
         self._update_repeat_button()
         self._sync_ui_from_config()
         self.mpv.show_osd(f"Repeat: {self.playlist.repeat_mode.capitalize()}")
@@ -4086,6 +4268,7 @@ class MainWindow(QMainWindow):
     def _set_shuffle_state(self, new_val: bool) -> None:
         self.playlist.set_shuffle(bool(new_val))
         self.config.playlist.shuffle = bool(new_val)
+        self.store.save(self.config)
         self._sync_ui_from_config()
         self.mpv.show_osd("Shuffle: On" if new_val else "Shuffle: Off")
 
@@ -4100,6 +4283,8 @@ class MainWindow(QMainWindow):
         if not self.config.interface.private_mode:
             self.db.set_favorite(cur.path, new_fav)
         self._sync_ui_from_config()
+        if self.audio_view.center_stack.currentIndex() == 1:
+            self.audio_view.browse_page.reload()
         self.mpv.show_osd("Added to Favourites" if new_fav else "Removed from Favourites")
 
     def _apply_quick_eq_preset(self, preset_name: str) -> None:
@@ -4137,24 +4322,134 @@ class MainWindow(QMainWindow):
     def _open_library_music_section(self, mode: str) -> None:
         self._library_active = True
         self.act_library.setChecked(True)
+        self.library_view.btn_now_playing.setVisible(not self._idle)
         self.library_view.apply_section_filter(mode)
         self.media_stack.setCurrentWidget(self.library_view)
         self._sync_floating_control_bar_visibility()
 
+    def _back_to_now_playing(self) -> None:
+        self.show_music()
+
     def _on_music_surface_override(self, mode: str) -> None:
         if mode == "video":
-            self.media_stack.setCurrentWidget(self.video_surface)
-            self._sync_floating_control_bar_visibility()
+            # There is no picture to show while a song plays, so open the video library instead.
+            self._open_library_music_section("video")
+
+    def _output_device_name(self) -> str:
+        dev = str(self.config.audio.device or "auto")
+        if dev == "auto":
+            return "System Default"
+        if self._device_name_cache[0] != dev:
+            # Listing devices asks Windows each time, so only do it when the choice changes.
+            name = next((d["description"] for d in self.mpv.get_audio_devices() if d["name"] == dev), "")
+            self._device_name_cache = (dev, name or "Chosen Device")
+        return self._device_name_cache[1]
+
+    def _present_music_menu(self, menu: QMenu | QMenuBar, pos: QPoint, tag: str = "music") -> None:
+        """Show *menu* as the iOS-style glass menu, the only menu style the music player uses.
+
+        A QMenu is thrown away afterwards. The menu bar is only read, never owned or changed.
+        """
+        if tag != "music" and self._should_skip_reopen_ios_popup(tag):
+            if isinstance(menu, QMenu):
+                menu.deleteLater()
+            return
+        self._close_active_ios_popup()
+        pop = IosGlassMenuPopup(self)
+        pop.apply_video_tokens(self._current_video_tokens("ios"))
+        pop.about_to_close.connect(lambda p=pop: self._on_ios_popup_closed(p))
+        if isinstance(menu, QMenu):
+            # The chosen action runs just after the popup has gone, so its menu has to outlive it
+            pop.about_to_close.connect(lambda m=menu: QTimer.singleShot(2000, m, m.deleteLater))
+        self._populate_ios_popup_from_qmenu(pop, menu)
+        self._active_ios_popup, self._active_ios_popup_tag = pop, tag
+        pop.show_animated(pos)
+        pop.raise_()
+
+    def _popup_under(self, menu: QMenu | QMenuBar, button: QWidget) -> None:
+        self._present_music_menu(menu, button.mapToGlobal(QPoint(0, button.height() + 6)), f"music:{button.toolTip()[:12]}:{id(button)}")
+
+    def _music_open_menu(self) -> QMenu:
+        menu = QMenu(self)
+        add_menu_item(menu, "play", "Open File...", self.open_file)
+        add_menu_item(menu, "folder", "Open Folder...", self._open_folder_now)
+        add_menu_item(menu, "songs", "Add to the Queue...", self.open_multi_folder_picker)
+        menu.addSeparator()
+        self._populate_recent_menu(menu.addMenu("Open Recent"))
+        add_menu_item(menu, "video", "Video Library", lambda: self._open_library_music_section("video"))
+        return menu
+
+    def _show_music_open_menu(self) -> None:
+        self._popup_under(self._music_open_menu(), self.audio_view.btn_open)
+
+    def _show_music_more_menu(self) -> None:
+        """Every RVL menu, one level down."""
+        if self.audio_view.is_lyrics_focus_active():
+            self.audio_view.exit_lyrics_focus()
+        self._popup_under(self._menu_bar, self.audio_view.btn_more)
+
+    def _open_folder_now(self) -> None:
+        """Pick a folder and play it straight away."""
+        folder = QFileDialog.getExistingDirectory(self, "Open Media Folder", self._open_dialog_start_dir())
+        if folder:
+            self._remember_open_dir(Path(folder).parent if Path(folder).parent.is_dir() else folder)
+            self.open_external_targets([folder], replace=True)
+
+    def _music_device_menu(self) -> QMenu:
+        menu = QMenu(self)
+        cur = str(self.config.audio.device or "auto")
+        for dev in self.mpv.get_audio_devices():
+            name, desc = dev["name"], dev["description"] or dev["name"]
+            if name == "auto":
+                desc = "System Default"
+            elif not name.startswith("wasapi/"):
+                continue  # the same devices again through older Windows drivers; all are in the Audio menu
+            act = menu.addAction(desc.replace("&", "&&"), lambda n=name: self._select_audio_device(n))
+            act.setCheckable(True)
+            act.setChecked(name == cur)
+        menu.addSeparator()
+        menu.addAction("Sound Path, DAC && Audiophile Mode...", self.open_audiophile_page)
+        menu.addAction("Audio Effects...", lambda: self.open_effects_dialog(1))
+        return menu
+
+    def _show_music_device_menu(self) -> None:
+        self._popup_under(self._music_device_menu(), self.audio_view.device_pill)
+
+    def _sleep_menu(self) -> QMenu:
+        menu = QMenu(self)
+        left = self._sleep_timer_remaining_sec if self._sleep_timer.isActive() else 0
+        if left > 0:
+            menu.addAction(f"Turn Off ({max(1, round(left / 60))} min left)", lambda: self._start_sleep_timer(0))
+            menu.addSeparator()
+        for mins in (15, 30, 45, 60, 90, 120):
+            menu.addAction(f"{mins} minutes", lambda m=mins: self._start_sleep_timer(m * 60))
+        song_left = int(self._duration - self._position)
+        if song_left > 1:
+            menu.addAction("End of this song", lambda: self._start_sleep_timer(max(1, int(self._duration - self._position))))
+        return menu
+
+    def _show_sleep_menu(self) -> None:
+        self._popup_under(self._sleep_menu(), self.audio_view.btn_sleep)
+
+    def _start_sleep_timer(self, seconds: int) -> None:
+        self._sleep_timer_remaining_sec = max(0, int(seconds))
+        if seconds > 0:
+            self._sleep_timer.start(1000)
+            self.mpv.show_osd(f"Sleep Timer: {max(1, round(seconds / 60))} min")
+        else:
+            self._sleep_timer.stop()
+            self.mpv.show_osd("Sleep Timer Cancelled")
+        self.audio_view.set_sleep_remaining(self._sleep_timer_remaining_sec)
 
     def toggle_music_mini_card(self) -> None:
         if self.music_mini_card.isVisible():
             self.music_mini_card.hide()
         else:
             cur = self.playlist.current_item()
-            meta_low = {str(k).lower(): str(v) for k, v in (self._current_meta or {}).items()}
+            title, artist = self.audio_view.current_title_artist()
             self.music_mini_card.set_track_info(
-                title=meta_low.get("title") or (cur.title if cur else __app_name__),
-                artist=meta_low.get("artist") or "",
+                title=title if cur else __app_name__,
+                artist=artist if cur else "",
                 cover_pm=self.audio_view.current_cover_pixmap(),
                 accent_hex=self.audio_view.current_accent_hex(),
             )
@@ -4183,6 +4478,8 @@ class MainWindow(QMainWindow):
             ("Action", "Open Audio Effects & EQ Studio", "effects", 1),
             ("Action", "Toggle Stats for Nerds", "stats", None),
             ("Action", "Toggle Music Mini Card", "mini_card", None),
+            ("Action", "Toggle Audiophile Mode", "audiophile", None),
+            ("Action", "Open Sound Path, Parametric EQ & DAC", "audiophile_page", None),
             ("Action", "Toggle Bit-Perfect Mode", "bit_perfect", None),
             ("Action", "Set Music Sleep Timer...", "sleep_timer", None),
             ("Action", "Open Media Library", "library", None),
@@ -4199,7 +4496,11 @@ class MainWindow(QMainWindow):
         ):
             entries.append(("EQ Preset", pname, "eq_preset", pname))
         for i, it in enumerate(self.playlist.items[:200]):
-            entries.append(("Queue", f"{i + 1}. {it.title}", "play_index", i))
+            title, artist = clean_names(it.path, it.title, "")
+            entries.append(("Queue", f"{title} · {artist}" if artist else title, "play_index", i))
+        for rec in self.db.query_library_items(media_type_filter="audio", sort_by="artist")[:5000]:
+            title, artist = clean_names(rec.path, rec.title, rec.artist)
+            entries.append(("Song", " · ".join(x for x in (title, artist, rec.album) if x), "play_song", rec.path))
 
         from rvl.ui.command_palette import CommandPaletteDialog
 
@@ -4211,6 +4512,8 @@ class MainWindow(QMainWindow):
     def _on_palette_command(self, act_id: str, payload: object) -> None:
         if act_id == "play_index" and isinstance(payload, int):
             self.play_index(payload)
+        elif act_id == "play_song" and isinstance(payload, str):
+            self._play_from_library(payload, 0.0)
         elif act_id == "eq_preset" and isinstance(payload, str):
             self._apply_quick_eq_preset(payload)
         elif act_id == "browse_folders":
@@ -4223,6 +4526,10 @@ class MainWindow(QMainWindow):
             self.toggle_music_mini_card()
         elif act_id == "bit_perfect":
             self._toggle_bit_perfect_audio()
+        elif act_id == "audiophile":
+            self._toggle_audiophile_mode()
+        elif act_id == "audiophile_page":
+            self.open_audiophile_page()
         elif act_id == "sleep_timer":
             self.open_sleep_timer_dialog()
         elif act_id == "library":
@@ -4235,21 +4542,14 @@ class MainWindow(QMainWindow):
         choice, ok = QInputDialog.getItem(self, "Music Sleep Timer", "Stop playback after:", opts, 1, False)
         if not ok:
             return
-        if choice.startswith("Off"):
-            self._sleep_timer.stop()
-            self._sleep_timer_remaining_sec = 0
-            self.mpv.show_osd("Sleep Timer Cancelled")
-            return
-        mins = int(choice.split()[0])
-        self._sleep_timer_remaining_sec = mins * 60
-        self._sleep_timer.start(1000)
-        self.mpv.show_osd(f"Sleep Timer: {mins} min")
+        self._start_sleep_timer(0 if choice.startswith("Off") else int(choice.split()[0]) * 60)
 
     def _on_sleep_timer_tick(self) -> None:
         if self._is_closing or self._sleep_timer_remaining_sec <= 0:
             self._sleep_timer.stop()
             return
         self._sleep_timer_remaining_sec -= 1
+        self.audio_view.set_sleep_remaining(self._sleep_timer_remaining_sec)
         if self._sleep_timer_remaining_sec <= 0:
             self._sleep_timer.stop()
             self.stop_playback()
@@ -4330,9 +4630,45 @@ class MainWindow(QMainWindow):
         self._update_media_surface_mode()
         self.mpv.show_osd(f"Audio Visualization: {vis_id}")
 
+    def _toggle_audiophile_mode(self) -> None:
+        on = not self.config.audio.audiophile_mode
+        set_audiophile_mode(self.config, on)
+        if on:
+            self.mpv.retry_audiophile_output()
+        self._on_live_config_updated()
+        if self._effects_dialog is not None and self._effects_dialog.isVisible():
+            self._effects_dialog.refresh_from_config()
+        self.mpv.show_osd("Audiophile Mode: ON" if on else "Audiophile Mode: OFF")
+
+    def open_audiophile_page(self) -> None:
+        self.open_effects_dialog(1)
+        dlg = getattr(self._effects_dialog, "_backing_dlg", None) or self._effects_dialog
+        dlg.show_audiophile_page()
+
+    def _confirm_full_volume(self) -> bool:
+        """Bit-Perfect skips every volume control on devices without their own: warn before it gets loud."""
+        if self.mpv.dac_caps().hardware_volume:
+            return True
+        level = read_windows_volume_db(self.mpv.get_audio_endpoint_info().device_id)
+        if level is None or level[0] > -6.0:
+            return True
+        ans = QMessageBox.question(
+            self,
+            "Full volume",
+            "Your audio device has no volume of its own, so Bit-Perfect Mode will play at full volume and ignore the "
+            "Windows slider.\n\nTurn down your amp or headphones first. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return ans == QMessageBox.StandardButton.Yes
+
     def _toggle_bit_perfect_audio(self) -> None:
         enable = not (self.config.audio.bit_perfect or self.config.video.profile == "bit_perfect")
+        if enable and not self._confirm_full_volume():
+            self._sync_ui_from_config()
+            return
         if enable:
+            self.config.audio.audiophile_mode = False
             # Non-destructive audio Bit-Perfect: keep user's video profile, hwdec, EQ & volume saved
             # while option_mapper dynamically bypasses every audio DSP stage and locks 100% / WASAPI Exclusive.
             self.config.audio.bit_perfect = True
@@ -4751,7 +5087,7 @@ class MainWindow(QMainWindow):
         dlg.deleteLater()
 
     def open_effects_dialog(self, tab_index: int = 0) -> None:
-        want_ios = self._is_ios_video_style()
+        want_ios = self._is_ios_video_style() or self._music_in_front()
         if self._effects_dialog is not None:
             from rvl.ui.ios_effects_sheet import IosEffectsSheet
 
@@ -4779,7 +5115,7 @@ class MainWindow(QMainWindow):
                     self.config,
                     self.mpv,
                     self,
-                    tokens=self._current_video_tokens(),
+                    tokens=self._effects_tokens(),
                     initial_tab=tab_index,
                 )
             else:
@@ -4824,13 +5160,13 @@ class MainWindow(QMainWindow):
                 self.config,
                 self.mpv,
                 self,
-                tokens=self._current_video_tokens(),
+                tokens=self._effects_tokens(),
                 eq_backend=self._quick_eq_backend,
             )
             self._quick_effects.config_applied.connect(self._on_live_config_updated)
             self._quick_effects.open_all_requested.connect(self.open_effects_dialog)
         else:
-            self._quick_effects.apply_video_tokens(self._current_video_tokens())
+            self._quick_effects.apply_video_tokens(self._effects_tokens())
         if self._is_fullscreen:
             area = (self.screen() or QApplication.primaryScreen()).geometry()
         else:
@@ -5026,6 +5362,7 @@ class MainWindow(QMainWindow):
         self._ios_hide_timer.stop()
         self._fs_hide_timer.stop()
         self._sleep_timer.stop()
+        self.audio_view.track_info.stop()
         self._update_check_timer.stop()
         self.video_surface._click_timer.stop()
         self.video_surface._resize_coalesce_timer.stop()

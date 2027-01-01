@@ -15,6 +15,21 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from rvl import __version__
 from rvl.config.settings import AppConfig, apply_output_profile_to_audio
 from rvl.engine.dll_loader import get_portable_data_dir, get_resource_path, is_portable_mode, prepare_mpv_environment
+from rvl.engine.audiophile import (
+    DSD_CODEC_PREFIXES,
+    VOLUME_LABEL,
+    SoundPath,
+    build_sound_path,
+    dsd_direct_wanted,
+    effective_peq_preamp,
+    gain_to_linear,
+    is_audiophile_active,
+    is_unity,
+    normalize_peq_bands,
+    peq_is_active,
+    volume_gain_db,
+)
+from rvl.engine.dac_probe import DacCaps, probe_dac, read_windows_volume_db
 from rvl.engine.display_profiler import DisplayCapabilities, PANEL_CLASS_SHORT, query_display_capabilities
 from rvl.engine.crop_detect import CropDetectWorker, make_crop_file_cache_key
 from rvl.engine.disc_utils import find_matching_subtitles
@@ -232,6 +247,14 @@ class MpvController(QObject):
         self._source_fps: float = 0.0
         self.refresh_display_telemetry()
         self._is_integrated_gpu = is_integrated_gpu_active(config.video.gpu_adapter)
+        self._dac_caps = DacCaps()
+        self._exclusive_blocked_id: str | None = None  # device that refused exclusive mode this session
+        self._dsd_blocked_id: str | None = None
+        self._output_step_down_at = -10.0
+        self._windows_gain_db = 0.0
+        self._windows_volume_timer = QTimer(self)
+        self._windows_volume_timer.setInterval(400)
+        self._windows_volume_timer.timeout.connect(self._follow_windows_volume)
         self._endpoint_poll_in_flight = False
         self._active_endpoint_worker: _AudioEndpointPollWorker | None = None
         self._last_applied_opts: dict[str, Any] = {}
@@ -587,6 +610,8 @@ class MpvController(QObject):
                     self.renderer_fallback_notice.emit(
                         f"Shader/renderer error ({text}); cleared GLSL shaders automatically."
                     )
+            elif "passthrough format unsupported" in low_t and self.is_audiophile_active():
+                self._handle_audiophile_output_error(text)  # mpv stalls here unless DSD direct is switched off
             elif (
                 (
                     "ao/wasapi" in low_c
@@ -612,6 +637,8 @@ class MpvController(QObject):
                     )
                 )
             ):
+                if self.is_audiophile_active() and self._handle_audiophile_output_error(text):
+                    return
                 changed = False
                 if self.config.audio.wasapi_exclusive or self.get_prop("audio-exclusive", False):
                     self.config.audio.wasapi_exclusive = False
@@ -745,6 +772,155 @@ class MpvController(QObject):
             self._is_audio_only = is_audio
             self.apply_config(self.config)
 
+    # ---------------- Audiophile Mode ----------------
+
+    def is_audiophile_active(self) -> bool:
+        """True while the neutral chain is in charge of the current file."""
+        return is_audiophile_active(self.config, self._is_audio_only)
+
+    def dac_caps(self, refresh: bool = False) -> DacCaps:
+        """Exclusive formats of the active output device (silent query, cached per device)."""
+        ep = self._audio_endpoint_info
+        if refresh or not self._dac_caps.checked or self._dac_caps.device_id != ep.device_id:
+            self._dac_caps = probe_dac(ep.device_id, ep.friendly_name)
+        return self._dac_caps
+
+    def retry_audiophile_output(self) -> None:
+        """Forget earlier refusals, so the next apply tries exclusive mode and DSD direct again."""
+        self._exclusive_blocked_id = None
+        self._dsd_blocked_id = None
+
+    def _audiophile_exclusive_wanted(self) -> bool:
+        ep = self._audio_endpoint_info
+        return bool(
+            self.is_audiophile_active()
+            and self.config.audio.audiophile_exclusive
+            and not ep.is_bluetooth
+            and self._exclusive_blocked_id != ep.device_id
+        )
+
+    def _sync_windows_gain(self) -> float:
+        """Exclusive mode bypasses the Windows slider on devices without their own volume: RVL applies it instead."""
+        gain = 0.0
+        follow = self._audiophile_exclusive_wanted() and not self.dac_caps().hardware_volume
+        if follow:
+            level = read_windows_volume_db(self._audio_endpoint_info.device_id)
+            if level is not None:
+                gain = -150.0 if level[1] else min(0.0, level[0])
+        if follow != self._windows_volume_timer.isActive():
+            self._windows_volume_timer.start() if follow else self._windows_volume_timer.stop()
+        self._windows_gain_db = gain
+        return gain
+
+    def _follow_windows_volume(self) -> None:
+        if self._is_shutdown:
+            self._windows_volume_timer.stop()
+            return
+        before = self._windows_gain_db
+        if abs(self._sync_windows_gain() - before) > 0.05:
+            self._apply_audiophile_volume()
+
+    def _apply_audiophile_volume(self) -> None:
+        """Move the 64-bit volume without rebuilding the chain; rebuild only when crossing exactly 100%."""
+        gain = volume_gain_db(self.config.audio.volume, self._windows_gain_db)
+        has_filter = f"@{VOLUME_LABEL}:" in str(self._last_applied_opts.get("af", ""))
+        if has_filter and not is_unity(gain):
+            try:
+                self.player.command("af-command", VOLUME_LABEL, "volume", f"{gain_to_linear(gain):.8f}", "volume")
+                # The running filter has moved on: make sure the next full apply compares against the truth
+                self._last_applied_opts["af"] = self._normalize_prop_val("af", self._audiophile_af())
+                return
+            except Exception:
+                pass
+        self.apply_config(self.config)
+
+    def _audiophile_af(self) -> list[str]:
+        from rvl.engine.audiophile import build_audiophile_filters
+
+        return build_audiophile_filters(self.config, self._windows_gain_db)
+
+    def _handle_audiophile_output_error(self, text: str) -> bool:
+        """Keep Audiophile Mode on and step down one level: DSD direct -> PCM, exclusive -> shared."""
+        dev = self._audio_endpoint_info.device_id
+        if self.get_prop("audio-spdif", ""):
+            self._dsd_blocked_id = dev
+            msg = "DSD direct was refused by the DAC; playing DSD as PCM instead."
+        elif self._audiophile_exclusive_wanted():
+            self._exclusive_blocked_id = dev
+            msg = "The DAC can't be used exclusively right now (another app may have it); playing through Windows instead."
+        else:
+            # Late messages from an attempt that was already replaced
+            return time.monotonic() - self._output_step_down_at < 3.0
+        self._output_step_down_at = time.monotonic()
+        self.apply_config(self.config)
+        try:
+            self.player.command("ao-reload")
+        except Exception:
+            pass
+        self.renderer_fallback_notice.emit(msg)
+        return True
+
+    def get_sound_path(self) -> SoundPath:
+        """Live, honest description of the path from file to device."""
+        if self._current_item is None or self._is_shutdown or bool(self.get_prop("idle-active", True)):
+            return build_sound_path({"playing": False})
+        a = self.config.audio
+        in_ap = self.get_prop("audio-params", {}) or {}
+        out_ap = self.get_prop("audio-out-params", {}) or {}
+        track = next(
+            (t for t in (self.get_prop("track-list", []) or []) if t.get("type") == "audio" and t.get("selected")), {}
+        )
+        if not track:
+            return build_sound_path({"playing": False})
+        ff = self.get_ff_stream_for_track(track)
+        codec = str((ff or {}).get("codec_name") or track.get("codec") or "").lower()
+        is_dsd = codec.startswith(DSD_CODEC_PREFIXES)
+        if a.bit_perfect or self.config.video.profile == "bit_perfect":
+            mode = "bit_perfect"
+        else:
+            mode = "audiophile" if self.is_audiophile_active() else "standard"
+        peq_on = mode == "audiophile" and peq_is_active(a)
+        has_rg = any(str(k).startswith("replaygain") for k in track) and str(self.get_prop("replaygain", "no")) != "no"
+        softvol = float(self.get_prop("volume", 100.0) or 0.0)
+        gain = volume_gain_db(a.volume, self._windows_gain_db) if mode == "audiophile" else volume_gain_db(softvol)
+        src_rate = int(track.get("demux-samplerate") or _extract_sample_rate(track, ff) or 0)
+        dec_rate = int(in_ap.get("samplerate") or 0)
+        if is_dsd:
+            # Demuxers report DSD as 1-byte samples; turn that into the real 1-bit rate
+            byte_rate = src_rate if src_rate and src_rate < 1_000_000 else 0
+            src_rate = byte_rate * 8 if byte_rate else (src_rate or dec_rate * 8)
+        short = {"dsd_lsbf": "DSF", "dsd_lsbf_planar": "DSF", "dsd_msbf": "DFF", "dsd_msbf_planar": "DFF", "dst": "DST"}
+        return build_sound_path(
+            {
+                "playing": True,
+                "mode": mode,
+                "codec": short.get(codec, codec.replace("pcm_", "PCM ")),
+                "lossless": is_dsd or is_lossless_audio_codec(codec),
+                "is_dsd": is_dsd,
+                "src_bits": extract_audio_bit_depth(track, ff, in_ap),
+                "src_rate": src_rate or dec_rate,
+                "dec_format": in_ap.get("format"),
+                "dec_rate": dec_rate,
+                "in_channels": int(in_ap.get("channel-count") or 0),
+                "out_format": out_ap.get("format"),
+                "out_rate": int(out_ap.get("samplerate") or 0),
+                "out_channels": int(out_ap.get("channel-count") or 0),
+                "ao": str(self.get_prop("current-ao", "") or ""),
+                "exclusive": bool(self.get_prop("audio-exclusive", False)),
+                "effects": self.get_active_af_count() if mode == "standard" else 0,
+                "peq_on": peq_on,
+                "peq_bands": sum(1 for b in normalize_peq_bands(a.peq_bands) if b["on"]) if peq_on else 0,
+                "peq_preamp": effective_peq_preamp(a) if peq_on else 0.0,
+                "replaygain": str(self.get_prop("replaygain", "no")) if has_rg else "",
+                "speed": self._cached_speed,
+                "gain_db": gain,
+                "windows_gain_db": self._windows_gain_db if mode == "audiophile" else 0.0,
+                "muted": bool(self.get_prop("mute", False)),
+                "device": self._audio_endpoint_info.friendly_name,
+                "is_bluetooth": self._audio_endpoint_info.is_bluetooth,
+            }
+        )
+
     def set_static_lufs_trim(self, trim_db: float) -> None:
         clamped = max(-18.0, min(6.0, float(trim_db)))
         if abs(self._static_lufs_trim_db - clamped) >= 0.05:
@@ -815,6 +991,12 @@ class MpvController(QObject):
             if (self._is_integrated_gpu and self._awaiting_video_params and self._video_width == 0 and not self._is_audio_only)
             else (self._video_width, self._video_height)
         )
+        windows_gain = self._sync_windows_gain()
+        dsd_ok = (
+            dsd_direct_wanted(cfg, self._is_audio_only, windows_gain)
+            and self._dsd_blocked_id != self._audio_endpoint_info.device_id
+            and 176400 in self.dac_caps().dop_rates
+        )
         opts = build_mpv_options(
             cfg,
             shaders_dir=self.shaders_dir if self.shaders_dir.is_dir() else None,
@@ -833,6 +1015,9 @@ class MpvController(QObject):
             active_rect=self._active_picture_rect,
             display_caps=self._cached_display_caps,
             source_fps=float(self._source_fps),
+            windows_gain_db=windows_gain,
+            exclusive_blocked=self._exclusive_blocked_id == self._audio_endpoint_info.device_id,
+            dsd_direct_ok=dsd_ok,
         )
         skip_on_live = {"vo", "gpu-api", "d3d11-adapter", "vulkan-device"} if not initial else set()
         need_ao_reload = False
@@ -1269,7 +1454,9 @@ class MpvController(QObject):
         clamped = max(0.0, min(200.0, float(vol)))
         prev = float(self.config.audio.volume)
         self.config.audio.volume = clamped
-        if clamped > 100.5 or prev > 100.5:
+        if self.is_audiophile_active():
+            self._apply_audiophile_volume()
+        elif clamped > 100.5 or prev > 100.5:
             # Apply >100% boost inside float32 af chain BEFORE -0.8 dBTP brickwall limiter
             self.apply_config(self.config)
         else:
@@ -1283,6 +1470,8 @@ class MpvController(QObject):
         muted = not bool(self.get_prop("mute", False))
         self.config.audio.muted = muted
         self.set_prop("mute", muted)
+        if self.is_audiophile_active() and self.config.audio.audiophile_dsd == "dop":
+            self.apply_config(self.config)  # DSD direct ignores mute, so it must switch to PCM and back
         self.show_osd("Muted" if muted else f"Volume: {int(round(self.config.audio.volume))}%")
         return muted
 
@@ -1924,7 +2113,11 @@ class MpvController(QObject):
             a_track_cnt = sum(1 for t in tracks if t.get("type") == "audio")
             s_track_cnt = sum(1 for t in tracks if t.get("type") == "sub")
             speed_val = _to_flt(_safe_prop("speed", self._cached_speed), self._cached_speed)
-            vol_val = _to_flt(_safe_prop("volume", a_cfg.volume), a_cfg.volume)
+            vol_val = (
+                float(a_cfg.volume)
+                if self.is_audiophile_active()
+                else _to_flt(_safe_prop("volume", a_cfg.volume), a_cfg.volume)
+            )
             muted_val = bool(_safe_prop("mute", a_cfg.muted))
             loop_f_raw = _safe_prop("loop-file", "no")
             loop_file = "Off" if loop_f_raw in (False, "no", "", None) else ("File" if loop_f_raw in (True, "inf") else str(loop_f_raw))
