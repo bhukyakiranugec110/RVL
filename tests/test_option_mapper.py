@@ -468,7 +468,7 @@ def test_subtitle_s_hotkey_yellow_color_ctrl_wheel_drag_and_loudness_centering()
     assert mig["subtitles"]["color"] == "#FFFFF59D"
     assert mig["subtitles"]["font"] == "Segoe UI"
     assert mig["audio"]["audio_channels"] == "auto-safe"
-    assert mig["ui_revision"] == 4
+    assert mig["ui_revision"] == 5
 
     # Customized white color is preserved once ui_revision >= 1
     custom_keep = migrate_config_dict({"schema_version": 3, "ui_revision": 1, "subtitles": {"color": "#FFFFFFFF"}})

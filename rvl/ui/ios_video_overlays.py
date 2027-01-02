@@ -63,7 +63,7 @@ from rvl.ui.reveal_effect import (
     retint_glass_stylesheets,
 )
 from rvl.ui.seek_slider import format_timestamp
-from rvl.ui.tokens import VideoStyleTokens, clean_video_title, glass_ink, resolve_video_style_tokens, ui_font
+from rvl.ui.tokens import VideoStyleTokens, accent_hex, accent_ink, clean_video_title, glass_ink, resolve_video_style_tokens, ui_font
 
 # Light/dark state of the iOS glass overlays (all overlays of the app share one appearance).
 _GLASS_LIGHT: list[bool] = [False]
@@ -77,6 +77,11 @@ def _ink(alpha: int = 255) -> QColor:
 def _ink_css(alpha: int = 255) -> str:
     c = _ink(alpha)
     return f"rgba({c.red()},{c.green()},{c.blue()},{c.alpha()})"
+
+
+def _accent_css(alpha: int) -> str:
+    c = QColor(accent_hex("ios"))
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
 
 
 class _OwnedGlassWindow(QWidget):
@@ -1457,7 +1462,7 @@ class _KeycapRow(QPushButton):
                 p,
                 ico_name,
                 QRectF(12.0, r.center().y() - 8.0, 16.0, 16.0),
-                ("#0A84FF" if _GLASS_LIGHT[0] else "#4FA3FF") if self._checked else _ink_css(215),
+                ("#0A84FF" if _GLASS_LIGHT[0] else accent_hex("ios")) if self._checked else _ink_css(215),
                 stroke=1.8,
             )
         left_x = 38.0 if ico_name else 14.0
@@ -1707,7 +1712,7 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
         kp.setCursor(Qt.CursorShape.PointingHandCursor)
         kp.setStyleSheet(
             "QPushButton { background: rgba(255,255,255,18); color: #FFFFFF; border: 1px solid rgba(255,255,255,34); border-radius: 10px; font-size: 11px; font-weight: 600; }"
-            "QPushButton:checked { background: rgba(79,163,255,110); border-color: #4FA3FF; }"
+            f"QPushButton:checked {{ background: {_accent_css(110)}; border-color: {accent_hex('ios')}; }}"
         )
         kp.clicked.connect(
             lambda c: (kp.setText("Keep pitch: ON" if c else "Keep pitch: OFF"), on_keep_pitch(bool(c)))
@@ -1753,17 +1758,22 @@ class IosToastOverlay(_OwnedGlassWindow):
         self.btn_fix = QPushButton("Fix")
         self.btn_fix.setFixedHeight(26)
         self.btn_fix.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fix.setStyleSheet(
-            "QPushButton { background: #4FA3FF; color: #FFFFFF; border: none; border-radius: 13px; padding: 0 12px; font-weight: 700; font-size: 11px; }"
-            "QPushButton:hover { background: #6CB4FF; }"
-        )
+        self._style_fix_button()
         self.btn_fix.setProperty(KEEP_STYLESHEET_PROP, True)
         self.btn_fix.clicked.connect(lambda: (self._hide_timer.stop(), self.action_clicked.emit(), self.hide_immediately()))
         lay.addWidget(self.lbl, 1)
         lay.addWidget(self.btn_fix)
         root.addWidget(self.card)
 
+    def _style_fix_button(self) -> None:
+        acc = accent_hex("ios")
+        self.btn_fix.setStyleSheet(
+            f"QPushButton {{ background: {acc}; color: {accent_ink(acc)}; border: none; border-radius: 13px; padding: 0 12px; font-weight: 700; font-size: 11px; }}"
+            f"QPushButton:hover {{ background: {QColor(acc).lighter(112).name()}; }}"
+        )
+
     def show_toast(self, text: str, *, anchor_area: QRect, action_label: str = "", auto_ms: int = 5000) -> None:
+        self._style_fix_button()
         self.lbl.setText(text)
         self.btn_fix.setText(action_label or "Fix")
         self.btn_fix.setVisible(bool(action_label))
@@ -1777,7 +1787,7 @@ class IosToastOverlay(_OwnedGlassWindow):
 
 
 class IosHudRipple(_OwnedGlassWindow):
-    """Volume scroll glass HUD + '-10s / +10s' side seek ripple pill."""
+    """Volume scroll glass HUD + the "-10s / +10s" side pill shown while skipping."""
 
     def __init__(self, owner: QWidget | None) -> None:
         super().__init__(owner, material="menu", corner="round", transparent_for_mouse=True)

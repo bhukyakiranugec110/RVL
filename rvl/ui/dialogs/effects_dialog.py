@@ -6,8 +6,8 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -76,7 +76,7 @@ from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.audiophile_page import AudiophilePage
 from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
-from rvl.ui.icons import parse_ui_color
+from rvl.ui.frost import mark_frosted, paint_frosted_window
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
@@ -105,6 +105,7 @@ class EffectsDialog(QDialog):
         # Frameless see-through panel with our own title bar (DWM glass would render the video black).
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        mark_frosted(self)
         self._drag_offset = None
         self.config = config
         self.mpv_ctrl = mpv_ctrl
@@ -171,7 +172,6 @@ class EffectsDialog(QDialog):
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         """Apply Part A Windows Acrylic/Mica glass materials without changing dialog layout."""
         self._video_tokens = tokens
-        dlg_bg = tokens.dialog_bg if tokens.effective_transparency else tokens.solid_fallback_rgba
         self.setStyleSheet(
             f"""
             QDialog {{
@@ -275,14 +275,13 @@ class EffectsDialog(QDialog):
         # Real translucency (DWM backdrop behind a per-pixel-alpha client area) instead of fading the
         # whole window with setWindowOpacity, which also washed out every label and control.
         self.setWindowOpacity(1.0)
-        self._dlg_bg = dlg_bg
         self.audiophile_page.set_tokens(tokens)
         self.update()
         if self.isVisible():
             self._sync_chrome()
 
     def _sync_chrome(self) -> None:
-        # Clear glass: no DWM material (it would sample the video as black); our painted tint shows the video.
+        # No Windows material (it would sample the video as black): paint_frosted_window draws the glass.
         hwnd = int(self.winId())
         apply_overlay_dwm_backdrop(
             hwnd,
@@ -303,13 +302,12 @@ class EffectsDialog(QDialog):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rad = 10.0 if self._video_tokens.app_style == "windows" else 22.0
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
-        p.setBrush(parse_ui_color(getattr(self, "_dlg_bg", "rgba(20, 20, 24, 176)")))
-        p.drawRoundedRect(r, rad, rad)
+        paint_frosted_window(p, self, self._video_tokens, 10.0 if self._video_tokens.app_style == "windows" else 22.0)
         p.end()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self.update()  # the glass shows whatever is behind the new place
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

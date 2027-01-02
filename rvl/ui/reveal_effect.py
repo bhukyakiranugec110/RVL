@@ -199,9 +199,10 @@ class OwnedGlassCard(QFrame):
             hi_c = parse_ui_color("rgba(255, 255, 255, 42)" if tok.app_style == "windows" else "rgba(255, 255, 255, 88)")
             rad = float(tok.menu_radius)
         elif self._material == "dialog":
-            top_c = parse_ui_color(tok.dialog_bg)
-            bot_c = parse_ui_color(tok.dialog_bg_bot)
-            bdr_c = parse_ui_color(tok.dialog_border)
+            from rvl.ui.frost import paint_frosted_window
+
+            paint_frosted_window(p, self, tok, float(tok.dialog_radius))
+            top_c = bot_c = bdr_c = QColor(0, 0, 0, 0)  # the frosted body is done; only the moving light is still to come
             hi_c = parse_ui_color("rgba(255, 255, 255, 46)" if tok.app_style == "windows" else "rgba(255, 255, 255, 96)")
             rad = float(tok.dialog_radius)
         else:

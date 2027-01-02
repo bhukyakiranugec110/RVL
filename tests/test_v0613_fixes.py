@@ -66,14 +66,11 @@ def test_toggle_actions_save_their_setting(win) -> None:
     ic = win.config.interface
     for act, name in (
         (win.act_start_fullscreen, "start_fullscreen"),
-        (win.act_def_start_fullscreen, "start_fullscreen"),
-        (win.act_auto_load_defaults, "apply_startup_defaults"),
     ):
         before = getattr(ic, name)
         act.trigger()
         assert getattr(ic, name) is (not before)
         assert act.isChecked() is (not before)
-    assert win.act_start_fullscreen.isChecked() == win.act_def_start_fullscreen.isChecked()
 
 
 def test_quick_effects_sound_preset_is_applied(win) -> None:

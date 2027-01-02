@@ -33,6 +33,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
+    QColorDialog,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -61,11 +62,12 @@ from rvl.config.settings import (
     ConfigStore,
     apply_audio_profile_to_config,
     apply_output_profile_to_audio,
-    apply_saved_startup_defaults,
-    clear_section_default,
+    RESET_AREAS,
+    apply_setup,
+    capture_setup,
     format_crop_label,
+    reset_area,
     save_current_to_output_profile,
-    save_section_default,
 )
 from rvl.engine.audio_metadata import AudioDetails, ParsedLyrics
 from rvl.engine.content_classifier import ContentCategory, ContentClassification, classify_media
@@ -107,6 +109,19 @@ from rvl.ui.ios_video_overlays import (
     IosTopBar,
 )
 from rvl.ui.library_view import LibraryView
+from rvl.ui.defaults_choices import (
+    END_CHOICES,
+    GLASS_CHOICES,
+    RESUME_CHOICES,
+    SKIP_CHOICES,
+    VIEW_CHOICES,
+    VOLUME_CHOICES,
+    WINDOW_CHOICES,
+    end_choice,
+    set_end_choice,
+    set_window_choice,
+    window_choice,
+)
 from rvl.ui.frost import FROST_EVENTS, FrostGlass
 from rvl.ui.material import SOLID_BG, MaterialRoot, window_material
 from rvl.ui.music_lists import add_menu_item, clean_names
@@ -118,13 +133,16 @@ from rvl.ui.seek_slider import format_timestamp
 from rvl.ui.stats_overlay import StatsOverlayWidget
 from rvl.ui.themes import apply_theme, resolve_is_dark
 from rvl.ui.tokens import (
+    ACCENT_PRESETS,
     APP_STYLE_LABELS,
     APPEARANCE_PRESET_LABELS,
     LiquidThemePalette,
     VideoStyleTokens,
     os_prefers_transparency,
     resolve_video_style_tokens,
+    accent_hex,
     set_force_transparency,
+    set_look_choices,
 )
 from rvl.ui.touch_controller import TouchGestureController
 from rvl.ui.video_surface import IdleLogoView, VideoSurface
@@ -262,6 +280,7 @@ class MainWindow(QMainWindow):
         self._current_aparams: dict[str, Any] = {}
         self._shortcuts: list[QShortcut] = []
         self._effects_dialog: Any = None
+        self._defaults_dialog: Any = None
         self._quick_effects: Any = None
         self._quick_eq_backing: Any = None
         self._tools_dialog: Any = None
@@ -279,6 +298,7 @@ class MainWindow(QMainWindow):
         self._device_name_cache: tuple[str, str] = ("", "")
 
         set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
+        set_look_choices(config.interface.accent_color, config.interface.glass_solidity)
         self._seen_os_transparency: bool = os_prefers_transparency()
         self._caption_rgb: tuple[int, int, int] | None = None
         self.setWindowTitle(__app_name__)
@@ -302,7 +322,7 @@ class MainWindow(QMainWindow):
         self.media_stack.currentChanged.connect(lambda _i: self.frost.schedule())
         self._connect_mpv_signals()
         self._rebuild_shortcuts()
-        self._apply_saved_playback_defaults()
+        self._apply_start_playback()
         self._sync_ui_from_config()
         self._sync_app_style(apply_qss=False)
         self._ui_ready = True
@@ -569,7 +589,7 @@ class MainWindow(QMainWindow):
             self.resize(size)
         else:
             self.setGeometry(rect)
-        if ic.remember_window and ic.window_maximized:
+        if ic.start_maximized or (ic.remember_window and ic.window_maximized):
             self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 
     def _build_ui(self, initial_pm) -> None:
@@ -785,8 +805,8 @@ class MainWindow(QMainWindow):
         self.ios_dock.play_pause_clicked.connect(self.toggle_play_pause)
         self.ios_dock.prev_clicked.connect(self.play_previous)
         self.ios_dock.next_clicked.connect(self.play_next)
-        self.ios_dock.seek_back_10.connect(lambda: self._seek_relative_with_hud(-10))
-        self.ios_dock.seek_fwd_10.connect(lambda: self._seek_relative_with_hud(10))
+        self.ios_dock.seek_back_10.connect(lambda: self._skip(-1))
+        self.ios_dock.seek_fwd_10.connect(lambda: self._skip(1))
         self.ios_dock.seek_requested.connect(lambda s: self.mpv.seek_absolute(s))
         self.ios_dock.volume_changed.connect(self._on_volume_slider)
         self.ios_dock.mute_clicked.connect(self.toggle_mute)
@@ -951,8 +971,8 @@ class MainWindow(QMainWindow):
         m_audio.addAction("Delay +10 ms (K)", lambda: self._adjust_audio_delay(0.01))
         self.act_bt_sync = m_audio.addAction("Bluetooth A/V Delay Offset (-220 ms)", self._sync_bluetooth_av_delay)
         self.act_bt_sync.setCheckable(True)
-        m_audio.addAction("Increase Volume (+5%)", lambda: self._adjust_volume(5))
-        m_audio.addAction("Decrease Volume (-5%)", lambda: self._adjust_volume(-5))
+        m_audio.addAction("Increase Volume", lambda: self._adjust_volume(self.config.interface.volume_step))
+        m_audio.addAction("Decrease Volume", lambda: self._adjust_volume(-self.config.interface.volume_step))
         m_audio.addAction("Mute", self.toggle_mute)
 
         # Video
@@ -1059,83 +1079,33 @@ class MainWindow(QMainWindow):
         self.act_start_fullscreen.setCheckable(True)
         self.act_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
 
-        # Defaults: save/load every option category as startup default + Windows Default Player prompt
+        # Defaults: how RVL opens, plays and reacts, plus saved setups. The window holds the same choices and more.
+        ic = self.config.interface
+        self._choice_actions: list[tuple[QAction, Callable[[], bool]]] = []
         m_defaults = mb.addMenu("&Defaults")
         self._defaults_menu = m_defaults
-        m_defaults.aboutToShow.connect(self._sync_defaults_menu_checks)
-        m_defaults.addAction("Save ALL Current Settings as Startup Default", lambda: self._save_default_section("all"))
-        m_defaults.addAction("Load Saved Startup Defaults Now", lambda: self._load_default_section("all"))
-        self.act_auto_load_defaults = m_defaults.addAction("Auto-Load Saved Defaults on Every Startup")
-        self.act_auto_load_defaults.triggered.connect(self._toggle_auto_load_defaults)
-        self.act_auto_load_defaults.setCheckable(True)
-        self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
+        m_defaults.aboutToShow.connect(self._sync_choice_actions)
+        m_defaults.addAction("All Defaults...", self.open_defaults_dialog)
         m_defaults.addSeparator()
-
-        self._def_submenus: dict[str, tuple[QMenu, str]] = {}
-        self._def_save_actions: dict[str, QAction] = {}
-
-        m_def_vid = m_defaults.addMenu("Video && HDR Defaults")
-        self._def_submenus["video"] = (m_def_vid, "Video && HDR Defaults")
-        a_sv = m_def_vid.addAction("Save Current Video / HDR / Upscaling as Default", lambda: self._save_default_section("video"))
-        a_sv.setCheckable(True)
-        self._def_save_actions["video"] = a_sv
-        a_sc = m_def_vid.addAction("Save Current Color Profile as Default", self._save_color_profile_as_default)
-        a_sc.setCheckable(True)
-        self._def_save_actions["color_profile"] = a_sc
-        a_sg = m_def_vid.addAction("Save Current Crop / Aspect / Zoom as Default", lambda: self._save_default_section("video_geometry"))
-        a_sg.setCheckable(True)
-        self._def_save_actions["video_geometry"] = a_sg
-        m_def_vid.addSeparator()
-        m_def_vid.addAction("Load Saved Video Defaults Now", lambda: self._load_default_section("video"))
-        m_def_vid.addAction("Load Saved Crop / Aspect / Zoom Defaults Now", lambda: self._load_default_section("video_geometry"))
-        m_def_vid.addAction("Clear Saved Video Defaults", lambda: self._clear_default_section("video"))
-
-        m_def_aud = m_defaults.addMenu("Audio && EQ Defaults")
-        self._def_submenus["audio"] = (m_def_aud, "Audio && EQ Defaults")
-        a_sa = m_def_aud.addAction("Save Current Audio / DSP / Output Mode / Volume as Default", lambda: self._save_default_section("audio"))
-        a_sa.setCheckable(True)
-        self._def_save_actions["audio"] = a_sa
-        a_se = m_def_aud.addAction("Save Current EQ Preset && Bands as Default", lambda: self._save_default_section("audio_eq"))
-        a_se.setCheckable(True)
-        self._def_save_actions["audio_eq"] = a_se
-        m_def_aud.addSeparator()
-        m_def_aud.addAction("Load Saved Audio Defaults Now", lambda: self._load_default_section("audio"))
-        m_def_aud.addAction("Load Saved EQ Defaults Now", lambda: self._load_default_section("audio_eq"))
-        m_def_aud.addAction("Clear Saved Audio Defaults", lambda: self._clear_default_section("audio"))
-
-        m_def_sub = m_defaults.addMenu("Subtitle Defaults")
-        self._def_submenus["subtitles"] = (m_def_sub, "Subtitle Defaults")
-        a_ss = m_def_sub.addAction("Save Current Subtitle Style / Size / Position as Default", lambda: self._save_default_section("subtitles"))
-        a_ss.setCheckable(True)
-        self._def_save_actions["subtitles"] = a_ss
-        m_def_sub.addAction("Load Saved Subtitle Defaults Now", lambda: self._load_default_section("subtitles"))
-        m_def_sub.addAction("Clear Saved Subtitle Defaults", lambda: self._clear_default_section("subtitles"))
-
-        m_def_ui = m_defaults.addMenu("Appearance && UI Defaults")
-        self._def_submenus["interface"] = (m_def_ui, "Appearance && UI Defaults")
-        a_su = m_def_ui.addAction("Save Current Style / Backdrop / Window Layout as Default", lambda: self._save_default_section("interface"))
-        a_su.setCheckable(True)
-        self._def_save_actions["interface"] = a_su
-        self.act_def_start_fullscreen = m_def_ui.addAction("Start in Fullscreen")
-        self.act_def_start_fullscreen.triggered.connect(self._toggle_start_fullscreen)
-        self.act_def_start_fullscreen.setCheckable(True)
-        self.act_def_start_fullscreen.setChecked(bool(getattr(self.config.interface, "start_fullscreen", True)))
-        m_def_ui.addAction("Load Saved Appearance Defaults Now", lambda: self._load_default_section("interface"))
-        m_def_ui.addAction("Clear Saved Appearance Defaults", lambda: self._clear_default_section("interface"))
-
-        m_def_pb = m_defaults.addMenu("Playback Defaults")
-        self._def_submenus["playback"] = (m_def_pb, "Playback Defaults")
-        a_sp = m_def_pb.addAction("Save Current Speed, Pitch, Repeat && Shuffle as Default", lambda: self._save_default_section("playback"))
-        a_sp.setCheckable(True)
-        self._def_save_actions["playback"] = a_sp
-        m_def_pb.addAction("Load Saved Playback Defaults Now", lambda: self._load_default_section("playback"))
-        m_def_pb.addAction("Clear Saved Playback Defaults", lambda: self._clear_default_section("playback"))
-
+        m_open = m_defaults.addMenu("When RVL Opens")
+        self._add_choices(m_open, WINDOW_CHOICES, lambda: window_choice(ic), self._set_window_choice)
+        m_open.addSeparator()
+        self._add_choices(m_open, VIEW_CHOICES, lambda: ic.start_view, self._set_start_view)
+        m_plays = m_defaults.addMenu("When a Video Starts")
+        self._add_choices(m_plays, RESUME_CHOICES, lambda: ic.resume_playback, self._set_resume_choice)
+        m_end = m_defaults.addMenu("When Something Ends")
+        self._add_choices(m_end, END_CHOICES, lambda: end_choice(self.config), self._set_end_choice)
+        m_skip = m_defaults.addMenu("Skip Length")
+        self._add_choices(m_skip, [(n, f"{n} seconds") for n in SKIP_CHOICES], lambda: ic.skip_seconds, self._set_skip_seconds)
+        m_step = m_defaults.addMenu("Volume Step")
+        self._add_choices(m_step, [(n, f"{n}%") for n in VOLUME_CHOICES], lambda: ic.volume_step, self._set_volume_step)
         m_defaults.addSeparator()
-        m_defaults.addAction("Set RVL as Default Media Player (Video && Audio)...", lambda: self.open_default_player_dialog(from_startup=False))
+        self._setups_menu = m_defaults.addMenu("My Setups")
+        self._setups_menu.aboutToShow.connect(self._populate_setups_menu)
+        self._populate_setups_menu()
         m_defaults.addSeparator()
-        m_defaults.addAction("Reset All Defaults to Factory", self._reset_all_defaults_to_factory)
-        self._sync_defaults_menu_checks()
+        m_defaults.addAction("Make RVL the Default Player...", lambda: self.open_default_player_dialog(from_startup=False))
+        m_defaults.addAction("Reset to Original...", lambda: self.open_defaults_dialog("Reset"))
 
         # Personalise: every style & appearance choice in one place, right beside Defaults
         m_pers = mb.addMenu("Pe&rsonalise")
@@ -1183,13 +1153,19 @@ class MainWindow(QMainWindow):
         self.act_force_glass.setCheckable(True)
         self.act_force_glass.setChecked(bool(getattr(self.config.interface, "force_transparency", False)))
         self.act_force_glass.triggered.connect(self._set_force_transparency)
+        m_accent = m_pers.addMenu("Highlight Color")
+        self._add_choices(m_accent, [(v, n) for n, v in ACCENT_PRESETS], lambda: ic.accent_color, self._set_accent_color)
+        m_accent.addAction("Your Own Color...", self.pick_accent_color)
+        m_glass = m_pers.addMenu("Glass")
+        self._add_choices(m_glass, GLASS_CHOICES, lambda: ic.glass_solidity, self._set_glass_solidity)
+        m_pers.aboutToShow.connect(self._sync_choice_actions)
         m_pers.addSeparator()
         self.act_pers_reduce_transp = m_pers.addAction("Reduce Transparency (Solid Panels)", self._toggle_reduce_transparency)
         self.act_pers_reduce_transp.setCheckable(True)
         self.act_pers_reduce_motion = m_pers.addAction("Reduce Motion", self._toggle_reduce_motion)
         self.act_pers_reduce_motion.setCheckable(True)
         m_pers.addSeparator()
-        m_pers.addAction("More Appearance Settings...", self.open_preferences_dialog)
+        m_pers.addAction("More Look Settings...", lambda: self.open_defaults_dialog("Look"))
 
         # Help
         m_help = mb.addMenu("&Help")
@@ -1244,14 +1220,14 @@ class MainWindow(QMainWindow):
             "toggle_shuffle": self.toggle_shuffle,
             "seek_back_tiny": lambda: self.mpv.seek_relative(-3),
             "seek_fwd_tiny": lambda: self.mpv.seek_relative(3),
-            "seek_back_short": lambda: self._seek_relative_with_hud(-10),
-            "seek_fwd_short": lambda: self._seek_relative_with_hud(10),
+            "seek_back_short": lambda: self._skip(-1),
+            "seek_fwd_short": lambda: self._skip(1),
             "seek_back_medium": lambda: self.mpv.seek_relative(-30),
             "seek_fwd_medium": lambda: self.mpv.seek_relative(30),
             "seek_back_long": lambda: self.mpv.seek_relative(-60),
             "seek_fwd_long": lambda: self.mpv.seek_relative(60),
-            "volume_up": lambda: self._adjust_volume(5),
-            "volume_down": lambda: self._adjust_volume(-5),
+            "volume_up": lambda: self._adjust_volume(self.config.interface.volume_step),
+            "volume_down": lambda: self._adjust_volume(-self.config.interface.volume_step),
             "mute": self.toggle_mute,
             "cycle_audio": lambda: self.mpv.cycle_track("audio"),
             "audio_delay_minus": lambda: self._adjust_audio_delay(-0.01),
@@ -1463,16 +1439,15 @@ class MainWindow(QMainWindow):
         if hasattr(self, "act_pers_reduce_transp"):
             self.act_pers_reduce_transp.setChecked(bool(getattr(self.config.interface, "reduce_transparency", False)))
             self.act_pers_reduce_motion.setChecked(bool(getattr(self.config.interface, "reduce_motion", False)))
-        if hasattr(self, "act_auto_load_defaults"):
-            self.act_auto_load_defaults.setChecked(bool(getattr(self.config.interface, "apply_startup_defaults", True)))
         if hasattr(self, "act_ask_default_player"):
             self.act_ask_default_player.setChecked(bool(getattr(self.config.interface, "ask_default_player", True)))
         sf = bool(getattr(self.config.interface, "start_fullscreen", True))
         if hasattr(self, "act_start_fullscreen"):
             self.act_start_fullscreen.setChecked(sf)
-        if hasattr(self, "act_def_start_fullscreen"):
-            self.act_def_start_fullscreen.setChecked(sf)
-        self._sync_defaults_menu_checks()
+        self._sync_choice_actions()
+        skip = self.config.interface.skip_seconds
+        self.ios_dock.btn_b10.set_icon_name(f"seek_back_{skip}")
+        self.ios_dock.btn_f10.set_icon_name(f"seek_fwd_{skip}")
         for bid, act in getattr(self, "_backdrop_actions", {}).items():
             act.setChecked(self.config.interface.win11_backdrop == bid)
         if hasattr(self, "act_force_glass"):
@@ -3595,6 +3570,8 @@ class MainWindow(QMainWindow):
             self._effects_dialog.apply_video_tokens(fx_tok)
         if self._quick_effects is not None:
             self._quick_effects.apply_video_tokens(fx_tok)
+        if self._defaults_dialog is not None:
+            self._defaults_dialog.apply_video_tokens(tok)
         self._sync_floating_control_bar_visibility()
 
     def _position_ios_menu_capsule(self, area: QRect) -> QRect:
@@ -3707,11 +3684,14 @@ class MainWindow(QMainWindow):
             return True
         return False
 
+    def _skip(self, direction: int) -> None:
+        self._seek_relative_with_hud(direction * self.config.interface.skip_seconds)
+
     def _seek_relative_with_hud(self, delta_sec: float) -> None:
         self.mpv.seek_relative(delta_sec)
         if self._should_show_ios_video_ui():
             txt = f"+{int(delta_sec)}s" if delta_sec > 0 else f"{int(delta_sec)}s"
-            ico = "seek_fwd_10" if delta_sec > 0 else "seek_back_10"
+            ico = f"seek_{'fwd' if delta_sec > 0 else 'back'}_{abs(int(delta_sec))}"
             self.ios_hud.show_hud(txt, ico, self._media_stack_global_rect(), align="right" if delta_sec > 0 else "left")
 
     def _show_ios_output_device_popup(self) -> None:
@@ -3863,6 +3843,7 @@ class MainWindow(QMainWindow):
     def _apply_runtime_appearance(self, *, reapply_qss: bool = True) -> None:
         ic = self.config.interface
         set_force_transparency(bool(getattr(ic, "force_transparency", False)))
+        set_look_choices(ic.accent_color, ic.glass_solidity)
         # Dark-only: the retired Frost light palette falls back to Auto.
         if getattr(ic, "appearance_preset", "auto") == "frost":
             ic.appearance_preset = "auto"
@@ -3936,80 +3917,182 @@ class MainWindow(QMainWindow):
             "shuffle": bool(self.playlist.shuffle),
         }
 
-    def _apply_saved_playback_defaults(self) -> None:
-        if not bool(getattr(self.config.interface, "apply_startup_defaults", True)):
-            return
-        store = getattr(self.config.interface, "startup_defaults", None)
-        pb = store.get("playback") if isinstance(store, dict) else None
-        if not isinstance(pb, dict):
-            return
-        if "speed" in pb and hasattr(self, "mpv"):
-            try:
-                self.mpv.set_speed(float(pb["speed"]))
-            except Exception:
-                pass
-        if "keep_pitch" in pb and hasattr(self, "mpv"):
-            try:
-                self.mpv.set_prop("audio-pitch-correction", bool(pb["keep_pitch"]))
-            except Exception:
-                pass
-        if pb.get("repeat_mode") in ("off", "one", "all"):
-            self.playlist.repeat_mode = str(pb["repeat_mode"])
-        if "shuffle" in pb:
-            self.playlist.shuffle = bool(pb["shuffle"])
+    def _apply_start_playback(self) -> None:
+        """Speed, repeat and shuffle RVL opens with: from the chosen setup, else the plain start speed."""
+        ic = self.config.interface
+        pb = ic.setups.get(ic.start_setup, {}).get("playback") if ic.start_setup else None
+        if isinstance(pb, dict):
+            self._apply_playback_values(pb)
+        elif ic.start_speed != 1.0:
+            self._set_speed(ic.start_speed)
 
-    def _save_default_section(self, section: str) -> None:
-        extra = self._current_playback_snapshot() if section in ("playback", "all") else None
-        save_section_default(self.config, section, extra=extra)
-        if section == "video":
-            self.config.video.default_color_profile = str(self.config.video.color_profile_name or "")
-        elif section == "audio":
-            self.config.audio.default_audio_profile = str(self.config.audio.eq_preset_name or "")
-        self.config.interface.apply_startup_defaults = True
+    def _apply_playback_values(self, pb: dict[str, Any]) -> None:
+        try:
+            self._set_speed(float(pb.get("speed", 1.0)))
+        except (TypeError, ValueError):
+            pass
+        self.mpv.set_prop("audio-pitch-correction", bool(pb.get("keep_pitch", True)))
+        if pb.get("repeat_mode") in ("off", "one", "all"):
+            self.playlist.repeat_mode = self.config.playlist.repeat_mode = str(pb["repeat_mode"])
+        if "shuffle" in pb:
+            self.playlist.set_shuffle(bool(pb["shuffle"]))
+            self.config.playlist.shuffle = bool(pb["shuffle"])
+
+    def open_first_screen(self) -> None:
+        """What RVL shows when it is opened without a file (Defaults > When RVL Opens)."""
+        ic = self.config.interface
+        if self._is_closing or not self._idle:
+            return
+        if ic.start_view == "library":
+            if self.media_stack.currentWidget() is not self.library_view:
+                self.toggle_library_view()
+        elif ic.start_view == "last" and not ic.private_mode:
+            allowed = self.config.playlist.network_folders
+            last = next((p for p in self._last_played_paths() if (allowed or not is_network_folder_path(p)) and Path(p).is_file()), "")
+            if not last:
+                return
+            idx = next((i for i, it in enumerate(self.playlist.items) if it.path == last), -1)
+            if idx >= 0:
+                self.play_index(idx)
+            else:
+                self.open_external_targets([last], replace=False)
+
+    def _last_played_paths(self) -> list[str]:
+        played = [h.path for h in self.db.get_recent_history(20)]
+        return list(dict.fromkeys([*played, *self.config.interface.recent_files]))
+
+    def open_defaults_dialog(self, page: str = "") -> None:
+        from rvl.ui.dialogs.defaults_dialog import PAGES, DefaultsDialog
+
+        if self._defaults_dialog is None:
+            self._defaults_dialog = DefaultsDialog(self, tokens=self._current_video_tokens())
+        if page in PAGES:
+            self._defaults_dialog.show_page(PAGES.index(page))
+        self._defaults_dialog.show()
+        self._defaults_dialog.raise_()
+        self._defaults_dialog.activateWindow()
+
+    def _add_choices(self, menu: QMenu, items: Any, current: Callable[[], Any], choose: Callable[[Any], None]) -> None:
+        group = QActionGroup(menu)
+        for value, label in items:
+            act = menu.addAction(label, lambda checked=False, v=value: choose(v))
+            act.setCheckable(True)
+            group.addAction(act)
+            self._choice_actions.append((act, lambda v=value: current() == v))
+
+    def _sync_choice_actions(self) -> None:
+        for act, is_on in self._choice_actions:
+            on = is_on()
+            group = act.actionGroup()
+            if group is not None and not on and act.isChecked():
+                group.setExclusive(False)  # lets a value that is not in the list leave every line unticked
+                act.setChecked(False)
+                group.setExclusive(True)
+            elif on:
+                act.setChecked(True)
+
+    def _keep_choice(self, text: str = "") -> None:
         self.store.save(self.config)
         self._sync_ui_from_config()
-        nice = section.replace("_", " ").title()
-        self.mpv.show_osd(f"Saved {nice} as startup default")
+        if text:
+            self.mpv.show_osd(text)
 
-    def _save_color_profile_as_default(self) -> None:
-        name = str(self.config.video.color_profile_name or "Original / Reference")
-        self.config.video.default_color_profile = name
-        save_section_default(self.config, "video")
+    def _set_window_choice(self, choice: str) -> None:
+        set_window_choice(self.config.interface, choice)
+        self._keep_choice(f"RVL will open: {dict(WINDOW_CHOICES)[choice]}")
+
+    def _set_start_view(self, view: str) -> None:
+        self.config.interface.start_view = view
+        self._keep_choice(f"RVL will open with: {dict(VIEW_CHOICES)[view]}")
+
+    def _set_resume_choice(self, mode: str) -> None:
+        self.config.interface.resume_playback = mode
+        self._keep_choice(dict(RESUME_CHOICES)[mode])
+
+    def _set_end_choice(self, choice: str) -> None:
+        set_end_choice(self.config, choice)
+        self.playlist.repeat_mode = self.config.playlist.repeat_mode
+        self._keep_choice(f"When something ends: {dict(END_CHOICES)[choice]}")
+
+    def _set_skip_seconds(self, seconds: int) -> None:
+        self.config.interface.skip_seconds = int(seconds)
+        self._keep_choice(f"Skip length: {seconds} seconds")
+
+    def _set_volume_step(self, step: int) -> None:
+        self.config.interface.volume_step = int(step)
+        self._keep_choice(f"Volume step: {step}%")
+
+    def _set_accent_color(self, value: str) -> None:
+        self.config.interface.accent_color = value
+        self._apply_look_choices()
+
+    def pick_accent_color(self, parent: QWidget | None = None) -> None:
+        c = QColorDialog.getColor(QColor(accent_hex(self.config.interface.app_style)), parent or self, "Highlight color")
+        if c.isValid():
+            self._set_accent_color(c.name().upper())
+
+    def _set_glass_solidity(self, value: int) -> None:
+        self.config.interface.glass_solidity = int(value)
+        self._apply_look_choices()
+
+    def _apply_look_choices(self) -> None:
+        self._apply_runtime_appearance(reapply_qss=True)
+        self._sync_ui_from_config()
         self.store.save(self.config)
-        self._sync_defaults_menu_checks()
-        self.mpv.show_osd(f"Default color profile: {name}")
 
-    def _load_default_section(self, section: str) -> None:
-        sections = None if section == "all" else [section]
-        applied = apply_saved_startup_defaults(self.config, sections=sections)
-        if not applied:
-            self.mpv.show_osd("No saved default for this section yet")
-            return
-        if "playback" in applied:
-            self._apply_saved_playback_defaults()
-        if "video" in applied or "video_geometry" in applied or "audio" in applied or "audio_eq" in applied or "subtitles" in applied:
-            self.mpv.apply_config(self.config)
-        if "interface" in applied:
-            self._apply_runtime_appearance(reapply_qss=True)
-            self.playlist_panel.setVisible(bool(self.config.interface.playlist_visible))
+    def _refresh_open_effects(self) -> None:
         if self._effects_dialog is not None and self._effects_dialog.isVisible():
             self._effects_dialog.refresh_from_config()
-        self._sync_ui_from_config()
-        self.store.save(self.config)
-        nice = section.replace("_", " ").title()
-        self.mpv.show_osd(f"Loaded saved {nice} defaults")
+        if self._quick_effects is not None and self._quick_effects.isVisible():
+            self._quick_effects.refresh_from_config()
 
-    def _clear_default_section(self, section: str) -> None:
-        clear_section_default(self.config, section)
-        if section == "video":
-            clear_section_default(self.config, "video_geometry")
-            self.config.video.default_color_profile = ""
-        elif section == "audio":
-            clear_section_default(self.config, "audio_eq")
-            self.config.audio.default_audio_profile = ""
-        self.store.save(self.config)
-        self._sync_defaults_menu_checks()
-        self.mpv.show_osd(f"Cleared saved {section.replace('_', ' ')} defaults")
+    def _populate_setups_menu(self) -> None:
+        m = self._setups_menu
+        m.clear()
+        for name in self.config.interface.setups:
+            m.addAction(name.replace("&", "&&"), lambda checked=False, n=name: self.use_setup(n))
+        if self.config.interface.setups:
+            m.addSeparator()
+        m.addAction("Save or Change Setups...", lambda: self.open_defaults_dialog("My setups"))
+
+    def save_setup(self, name: str, parts: list[str] | None = None) -> None:
+        self.config.interface.setups[name] = capture_setup(self.config, self._current_playback_snapshot(), parts)
+        self._keep_choice(f"Saved setup: {name}")
+
+    def use_setup(self, name: str) -> None:
+        ic = self.config.interface
+        style = ic.app_style
+        used = apply_setup(self.config, name)
+        if not used:
+            self.mpv.show_osd("This setup is empty")
+            return
+        if "sound" in used and not self.config.audio.content_auto_mode:
+            self.config.audio.user_tuned = True  # keep this sound after a restart too
+        if "playback" in used:
+            self._apply_playback_values(ic.setups[name]["playback"])
+        self._on_live_config_updated()
+        if "look" in used:
+            self._set_app_style(ic.app_style) if ic.app_style != style else self._apply_look_choices()
+        self._refresh_open_effects()
+        self.mpv.show_osd(f"Setup: {name}")
+
+    def reset_defaults_area(self, area: str) -> None:
+        areas = [a for a, _t, _h in RESET_AREAS] if area == "all" else [area]
+        ic = self.config.interface
+        style = ic.app_style
+        for a in areas:
+            reset_area(self.config, a)
+        if "opening" in areas:
+            self._apply_playback_values({"repeat_mode": self.config.playlist.repeat_mode, "shuffle": self.config.playlist.shuffle})
+        if "controls" in areas:
+            self._rebuild_shortcuts()
+            self.touch_ctrl_audio.set_enabled(ic.touch_mode)
+            self.video_surface.set_touch_mode(ic.touch_mode)
+        self._on_live_config_updated()
+        if "look" in areas:
+            self._set_app_style(ic.app_style) if ic.app_style != style else self._apply_look_choices()
+        self._refresh_open_effects()
+        self.mpv.show_osd("Back to original")
 
     def _toggle_start_fullscreen(self, checked: bool) -> None:
         self.config.interface.start_fullscreen = bool(checked)
@@ -4017,61 +4100,10 @@ class MainWindow(QMainWindow):
         self._sync_ui_from_config()
         self.mpv.show_osd("Start in fullscreen: ON" if checked else "Start in fullscreen: OFF")
 
-    def _sync_defaults_menu_checks(self) -> None:
-        store = getattr(self.config.interface, "startup_defaults", None)
-        if not isinstance(store, dict):
-            store = {}
-        active_map = {
-            "video": isinstance(store.get("video"), dict) or isinstance(store.get("video_geometry"), dict) or bool(self.config.video.default_color_profile),
-            "audio": isinstance(store.get("audio"), dict) or isinstance(store.get("audio_eq"), dict) or bool(self.config.audio.default_audio_profile),
-            "subtitles": isinstance(store.get("subtitles"), dict),
-            "interface": isinstance(store.get("interface"), dict),
-            "playback": isinstance(store.get("playback"), dict),
-        }
-        for key, (menu, base_title) in getattr(self, "_def_submenus", {}).items():
-            has = bool(active_map.get(key, False))
-            menu.setTitle(("✓ " if has else "") + base_title)
-        save_flags = {
-            "video": isinstance(store.get("video"), dict),
-            "color_profile": bool(self.config.video.default_color_profile),
-            "video_geometry": isinstance(store.get("video_geometry"), dict),
-            "audio": isinstance(store.get("audio"), dict),
-            "audio_eq": isinstance(store.get("audio_eq"), dict),
-            "subtitles": isinstance(store.get("subtitles"), dict),
-            "interface": isinstance(store.get("interface"), dict),
-            "playback": isinstance(store.get("playback"), dict),
-        }
-        for key, act in getattr(self, "_def_save_actions", {}).items():
-            act.setChecked(bool(save_flags.get(key, False)))
-
-    def _toggle_auto_load_defaults(self, checked: bool) -> None:
-        self.config.interface.apply_startup_defaults = bool(checked)
-        self.store.save(self.config)
-        self.mpv.show_osd("Auto-load defaults on startup: ON" if checked else "Auto-load defaults on startup: OFF")
-
     def _toggle_ask_default_player(self, checked: bool) -> None:
         self.config.interface.ask_default_player = bool(checked)
         self.store.save(self.config)
         self.mpv.show_osd("Default player prompt: ON" if checked else "Default player prompt: OFF")
-
-    def _reset_all_defaults_to_factory(self) -> None:
-        fresh = AppConfig()
-        keep_recent = list(self.config.interface.recent_files)
-        keep_dir = self.config.interface.last_open_dir
-        self.config.video = fresh.video
-        self.config.audio = fresh.audio
-        self.config.subtitles = fresh.subtitles
-        self.config.interface = fresh.interface
-        self.config.interface.recent_files = keep_recent
-        self.config.interface.last_open_dir = keep_dir
-        self.mpv.apply_config(self.config)
-        self._apply_runtime_appearance(reapply_qss=True)
-        self.playlist_panel.setVisible(bool(self.config.interface.playlist_visible))
-        if self._effects_dialog is not None and self._effects_dialog.isVisible():
-            self._effects_dialog.refresh_from_config()
-        self._sync_ui_from_config()
-        self.store.save(self.config)
-        self.mpv.show_osd("All defaults reset to factory")
 
     def _maybe_prompt_default_player(self) -> None:
         import os
@@ -4181,7 +4213,8 @@ class MainWindow(QMainWindow):
         return (hit_l <= float(x) <= hit_r) and (hit_top <= float(y) <= hit_bot)
 
     def _on_wheel_volume(self, delta: int) -> None:
-        self._adjust_volume(5 if delta > 0 else -5)
+        step = self.config.interface.volume_step
+        self._adjust_volume(step if delta > 0 else -step)
         if self._should_show_ios_video_ui():
             vol_i = int(round(self.config.audio.volume))
             self.ios_hud.show_hud(f"{vol_i}%", "mute" if self.config.audio.muted or vol_i == 0 else "volume", self._media_stack_global_rect(), align="center")
@@ -5265,12 +5298,17 @@ class MainWindow(QMainWindow):
         self._ai_dialog.show()
         self._ai_dialog.raise_()
 
-    def open_preferences_dialog(self, initial_tab: int | None = None) -> None:
+    def open_preferences_page(self, name: str) -> None:
+        self.open_preferences_dialog(name)
+
+    def open_preferences_dialog(self, initial_tab: int | str | None = None) -> None:
         from rvl.ui.dialogs.preferences_dialog import PreferencesDialog
 
         prev_style = getattr(self.config.interface, "app_style", "windows")
         prev_backdrop = self.config.interface.win11_backdrop
         dlg = PreferencesDialog(self.config, self.store, self.db, self.mpv, self, tokens=self._current_video_tokens())
+        if isinstance(initial_tab, str):
+            initial_tab = next((i for i in range(dlg.tabs.count()) if dlg.tabs.tabText(i) == initial_tab), None)
         if initial_tab is not None and 0 <= initial_tab < dlg.tabs.count():
             dlg.tabs.setCurrentIndex(initial_tab)
         accepted = dlg.exec() == PreferencesDialog.DialogCode.Accepted

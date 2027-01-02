@@ -24,6 +24,7 @@ _MATERIALS: dict[str, tuple[int, str, int]] = {
     "mica": (14, "#0D1018", 196),
     "acrylic": (40, "#06070B", 166),
     "frost": (20, "#232936", 176),
+    "panel": (16, "#262D3B", 168),  # Effects, Preferences and the other big glass windows away from the video
 }
 SOLID_BG: dict[str, str] = {"mica": "#0D1018", "acrylic": "#06070B", "frost": "#1B202B", "none": "#141620"}
 
@@ -119,6 +120,11 @@ class WindowMaterial:
     def active(self) -> bool:
         return self.backdrop in _MATERIALS
 
+    def grain(self) -> QPixmap:
+        if self._grain is None:
+            self._grain = _make_grain()
+        return self._grain
+
     def configure(self, backdrop: str, see_through: bool) -> bool:
         """Select mica / acrylic / frost / none; ``see_through`` False forces solid. Returns True if it changed."""
         want = backdrop if (see_through and backdrop in _MATERIALS) else "none"
@@ -135,27 +141,29 @@ class WindowMaterial:
         self._cache.clear()
         return True
 
-    def _picture(self, width: int, height: int) -> tuple[QPixmap, QImage]:
-        key = (width, height, self.backdrop)
+    def _picture(self, width: int, height: int, material: str = "") -> tuple[QPixmap, QImage]:
+        material = material or self.backdrop
+        key = (width, height, material)
         pic = self._cache.get(key)
         if pic is None:
             if self._source is None:
                 self._source = _wallpaper_source()
             if self._small is None:
                 self._small = _load_small(self._source[0])
-            img = render_material(self._small, width, height, self.backdrop)
+            img = render_material(self._small, width, height, material)
             pic = self._cache[key] = (QPixmap.fromImage(img), img)
         return pic
 
-    def paint(self, p: QPainter, widget: QWidget) -> bool:
+    def paint(self, p: QPainter, widget: QWidget, material: str = "") -> bool:
         """Fill ``widget`` with the part of the material that lies behind it. False if solid is wanted."""
-        if not self.active:
+        material = material or self.backdrop
+        if material not in _MATERIALS:
             return False
         scr = widget.screen() or QGuiApplication.primaryScreen()
         if scr is None:
             return False
         g = scr.geometry()
-        pm = self._picture(g.width(), g.height())[0]
+        pm = self._picture(g.width(), g.height(), material)[0]
         o = widget.mapToGlobal(widget.rect().topLeft())
         kx, ky = pm.width() / g.width(), pm.height() / g.height()
         # Keep the sampled area on the screen so a half off-screen window never shows an unpainted edge.
@@ -164,10 +172,8 @@ class WindowMaterial:
         sy = max(0.0, min(pm.height() - sh, (o.y() - g.y()) * ky))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(QRectF(widget.rect()), pm, QRectF(sx, sy, sw, sh))
-        if self.backdrop == "frost":
-            if self._grain is None:
-                self._grain = _make_grain()
-            p.drawTiledPixmap(widget.rect(), self._grain)
+        if material == "frost":
+            p.drawTiledPixmap(widget.rect(), self.grain())
         return True
 
     def caption_color(self, widget: QWidget, fallback: str) -> QColor:

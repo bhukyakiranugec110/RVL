@@ -28,9 +28,10 @@ from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.dialogs.effects_dialog import EffectsDialog
 from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
+from rvl.ui.frost import mark_frosted
 from rvl.ui.icons import line_icon
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
-from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
+from rvl.ui.tokens import VideoStyleTokens, accent_ink, resolve_video_style_tokens, ui_font
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
@@ -187,6 +188,7 @@ class IosEffectsSheet(QDialog):
         self.setWindowTitle("Effects & Filters")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        mark_frosted(self)
         self.resize(1230, 620)  # wide enough for all 20 EQ bands; fit_to_screen() shrinks it on small screens
         self.setMaximumHeight(680)
 
@@ -302,11 +304,6 @@ class IosEffectsSheet(QDialog):
         self.btn_done.setFixedHeight(36)
         self.btn_done.setMinimumWidth(98)
         self.btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_done.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #4FA3FF,stop:1 #2563EB); "
-            "border: 1px solid rgba(255,255,255,95); border-radius: 18px; color: #FFFFFF; padding: 0 22px; font-weight: 700; }"
-            "QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #6CB4FF,stop:1 #3B82F6); }"
-        )
         self.btn_done.clicked.connect(self.hide)
 
         ftr.addWidget(self.btn_reset)
@@ -593,6 +590,14 @@ class IosEffectsSheet(QDialog):
         return sld, v_lbl
 
     def _apply_control_styles(self) -> None:
+        acc, ink = self._tokens.accent, accent_ink(self._tokens.accent)
+        self._styled_accent = acc
+        end = "#2563EB" if acc == "#4FA3FF" else QColor(acc).darker(135).name()
+        self.btn_done.setStyleSheet(
+            f"QPushButton {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {acc},stop:1 {end}); "
+            f"border: 1px solid rgba(255,255,255,95); border-radius: 18px; color: {ink}; padding: 0 22px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background: {QColor(acc).lighter(112).name()}; }}"
+        )
         self.setStyleSheet(
             """
             QComboBox {
@@ -610,14 +615,14 @@ class IosEffectsSheet(QDialog):
                 padding: 3px;
                 outline: 0;
                 color: #FFFFFF;
-                selection-background-color: #4FA3FF;
-                selection-color: #FFFFFF;
+                selection-background-color: @ACCENT@;
+                selection-color: @INK@;
             }
             QSlider::groove:horizontal { background: rgba(255, 255, 255, 58); height: 5px; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #4FA3FF; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: @ACCENT@; border-radius: 2px; }
             QSlider::handle:horizontal { background: #FFFFFF; border: none; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }
             QLabel { color: #FFFFFF; background: transparent; border: none; }
-            """
+            """.replace("@ACCENT@", acc).replace("@INK@", ink)
         )
 
     def _select_tab(self, idx: int) -> None:
@@ -862,6 +867,8 @@ class IosEffectsSheet(QDialog):
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         self._tokens = tokens
         self.shell.set_video_tokens(tokens)
+        if tokens.accent != self._styled_accent:
+            self._apply_control_styles()
         self.tgl_icc.set_motion_enabled(tokens.effective_motion)
         if hasattr(self._backing_dlg, "apply_video_tokens"):
             self._backing_dlg.apply_video_tokens(tokens)
@@ -911,6 +918,10 @@ class IosEffectsSheet(QDialog):
         super().resizeEvent(event)
         self._fit_rail()
         self._sync_region()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self.shell.update()  # the glass shows whatever is behind the new place
 
     def _fit_rail(self) -> None:
         """Give the pages the rail's room on small windows: icons only, names as tooltips."""

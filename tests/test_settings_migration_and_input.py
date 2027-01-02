@@ -94,7 +94,7 @@ def test_v1_to_v2_migration_expands_eq_and_preserves_single_instance(tmp_path: P
         "ui_revision": 1,
         "audio": {"eq_preset_name": "RVK", "eq_bands_count": 10, "eq_freq_mode": "vlc", "custom_audio_profiles": {"RVK": {"eq_bands_count": 10}}},
     })
-    assert mig_rvk["ui_revision"] == 4
+    assert mig_rvk["ui_revision"] == 5
     assert mig_rvk["audio"]["eq_bands_count"] == 20
     assert mig_rvk["audio"]["eq_freq_mode"] == "iso"
     assert mig_rvk["audio"]["custom_audio_profiles"]["RVK"]["eq_bands_count"] == 20
@@ -337,7 +337,7 @@ def test_r1_legacy_config_json_migration_and_persistence(tmp_path: Path) -> None
 
         store = ConfigStore(base_dir=case_dir)
         cfg = store.load()
-        assert cfg.ui_revision == 4
+        assert cfg.ui_revision == 5
         assert cfg.hotkeys["cycle_subtitle"] == "S"
         assert cfg.hotkeys["stop"] == "X"
         assert cfg.mouse_bindings["Ctrl+WHEEL_UP"] == "sub_size_up"
@@ -348,7 +348,7 @@ def test_r1_legacy_config_json_migration_and_persistence(tmp_path: Path) -> None
 
         # ConfigStore.load() must persist ui_revision = 4 back to disk
         persisted = json.loads(cfg_file.read_text(encoding="utf-8"))
-        assert persisted["ui_revision"] == 4
+        assert persisted["ui_revision"] == 5
         assert persisted["hotkeys"]["cycle_subtitle"] == "S"
         assert persisted["hotkeys"]["stop"] == "X"
         assert persisted["subtitles"]["color"] == "#FFFFF59D"
@@ -357,7 +357,7 @@ def test_r1_legacy_config_json_migration_and_persistence(tmp_path: Path) -> None
         cfg.subtitles.color = "#FFFFFFFF"
         store.save(cfg)
         reloaded = store.load()
-        assert reloaded.ui_revision == 4
+        assert reloaded.ui_revision == 5
         assert reloaded.subtitles.color == "#FFFFFFFF"
 
     # Legacy ui_revision=3 with broken toggle_stats='I' colliding against mark_in='I' migrates cleanly
@@ -366,7 +366,7 @@ def test_r1_legacy_config_json_migration_and_persistence(tmp_path: Path) -> None
         "ui_revision": 3,
         "hotkeys": {"toggle_stats": "I", "mark_in": "I"},
     })
-    assert mig_stats["ui_revision"] == 4
+    assert mig_stats["ui_revision"] == 5
     assert mig_stats["hotkeys"]["toggle_stats"] == "Ctrl+Shift+I"
     assert mig_stats["hotkeys"]["mark_in"] == "I"
 

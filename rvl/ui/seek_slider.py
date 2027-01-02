@@ -8,6 +8,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPaintEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSlider, QStyle, QStyleOptionSlider, QToolTip, QVBoxLayout, QWidget
 
+from rvl.ui.tokens import accent_hex
+
 
 def format_timestamp(seconds: float) -> str:
     total = max(0, int(seconds))
@@ -27,7 +29,7 @@ class _SpritePreviewPopup(QWidget):
             Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint,
         )
         self.setStyleSheet(
-            "background-color: #0F172A; border: 1px solid #38BDF8; border-radius: 6px; color: #F8FAFC;"
+            f"background-color: #0F172A; border: 1px solid {accent_hex()}; border-radius: 6px; color: #F8FAFC;"
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -62,7 +64,7 @@ class SeekSlider(QSlider):
         self._sprite_rows = 0
         self._sprite_interval = 0.0
         self._popup: _SpritePreviewPopup | None = None
-        self._apply_slider_style("rgba(255, 255, 255, 56)", "#38BDF8", "#FFFFFF")
+        self._apply_slider_style("rgba(255, 255, 255, 56)", accent_hex(), "#FFFFFF")
 
     def _apply_slider_style(self, track: str, fill: str, thumb: str) -> None:
         self.setStyleSheet(

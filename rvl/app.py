@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
@@ -14,7 +14,7 @@ from rvl.config.settings import ConfigStore
 from rvl.engine.dll_loader import prepare_mpv_environment
 from rvl.storage.database import RvlDatabase, migrate_legacy_database
 from rvl.ui.themes import apply_theme
-from rvl.ui.tokens import set_force_transparency
+from rvl.ui.tokens import set_force_transparency, set_look_choices
 
 IPC_SERVER_NAME = "RVL_SingleInstance_v1"
 _OPEN_WINDOWS: list = []
@@ -52,6 +52,7 @@ def run_app(argv: list[str] | None = None) -> int:
         return 0
 
     set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
+    set_look_choices(config.interface.accent_color, config.interface.glass_solidity)
     apply_theme(
         app,
         config.interface.theme,
@@ -101,6 +102,8 @@ def run_app(argv: list[str] | None = None) -> int:
         return win
 
     primary = _spawn_window(args)
+    if not args:
+        QTimer.singleShot(0, primary.open_first_screen)
 
     # Single-instance local IPC server (when reuse mode is enabled)
     server = QLocalServer(app)

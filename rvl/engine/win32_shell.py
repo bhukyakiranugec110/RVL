@@ -322,6 +322,12 @@ def apply_rounded_rects_region(
         pass
 
 
+def window_corner_radius(hwnd: int) -> int:
+    """Corner radius (physical px) this window was clipped to; 0 if it was not."""
+    region = _REGION_STATE.get(int(hwnd))
+    return region[2] if region else 0
+
+
 def glass_panel_rects(hwnd: int, width: int, height: int) -> list[tuple[int, int, int, int, int]]:
     """Visible shape of a see-through glass window as (x, y, w, h, radius) in physical px; [] if it is not glass."""
     multi = _MULTI_REGION_STATE.get(int(hwnd))

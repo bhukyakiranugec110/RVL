@@ -1,6 +1,6 @@
 ; Inno Setup 6 Script for RVL
 #define MyAppName "RVL"
-#define MyAppVersion "0.10.0"
+#define MyAppVersion "0.10.1"
 #define MyAppPublisher "RVL Contributors"
 #define MyAppExeName "RVL.exe"
 

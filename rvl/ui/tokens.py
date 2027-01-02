@@ -220,6 +220,59 @@ def set_force_transparency(on: bool) -> None:
     _force_transparency = bool(on)
 
 
+_accent_choice = ""
+_glass_solidity = 30
+
+ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
+    ("RVL Blue", ""),
+    ("Same as Windows", "windows"),
+    ("Violet", "#A78BFA"),
+    ("Pink", "#F472B6"),
+    ("Red", "#F87171"),
+    ("Orange", "#FB923C"),
+    ("Gold", "#FBBF24"),
+    ("Green", "#34D399"),
+    ("Teal", "#2DD4BF"),
+    ("Silver", "#CBD5E1"),
+)
+
+
+def set_look_choices(accent: str, glass_solidity: int) -> None:
+    """User choices for the highlight colour and for how solid RVL's glass is (0 clearest .. 100 solid)."""
+    global _accent_choice, _glass_solidity
+    _accent_choice, _glass_solidity = str(accent or ""), max(0, min(100, int(glass_solidity)))
+
+
+def accent_hex(app_style: str = "windows") -> str:
+    """The highlight colour in use, lightened where needed so it stays visible on dark panels."""
+    base = "#4FA3FF" if app_style == "ios" else "#38BDF8"
+    pick = _accent_choice
+    if pick == "windows":
+        from rvl.engine.win32_display import get_windows_accent_hex
+
+        pick = get_windows_accent_hex(base)
+    c = QColor(pick or base)
+    if not c.isValid():
+        return base
+    if pick and c.lightnessF() < 0.5:
+        c.setHslF(max(0.0, c.hslHueF()), c.hslSaturationF(), 0.58)
+    return c.name().upper()
+
+
+def accent_ink(accent: str) -> str:
+    """Text colour on top of the highlight colour: white, or dark ink on light choices such as Gold and Silver."""
+    c = QColor(accent)
+    light = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) / 255.0
+    return "#0B1220" if light > 0.66 and accent.upper() != "#38BDF8" else "#FFFFFF"
+
+
+def glass_alpha(designed: int) -> int:
+    """Opacity (0-255) for a glass surface after the user's clear/solid choice. 30 keeps the designed value."""
+    if _glass_solidity <= 30:
+        return round(designed * (0.45 + 0.55 * _glass_solidity / 30.0))
+    return round(designed + (250 - designed) * (_glass_solidity - 30) / 70.0)
+
+
 def os_prefers_transparency() -> bool:
     """True when RVL may draw glass: Windows allows transparency, or the user asked for it anyway."""
     return _force_transparency or windows_transparency_enabled()
@@ -282,12 +335,14 @@ def resolve_video_style_tokens(
     def glass(mica_rgba: str, acrylic_rgba: str) -> str:
         if not eff_trans:
             return solid_fallback
+        rgb, a = (acrylic_rgba if is_acrylic else mica_rgba).rstrip(")").rsplit(",", 1)
         if bd == "frost":
             # Milky tint over the picture that rvl_frost.glsl has already blurred and dimmed
-            return f"rgba(44, 51, 66, {int(mica_rgba.rsplit(',', 1)[1].strip(' )')) * 3 // 4})"
-        return acrylic_rgba if is_acrylic else mica_rgba
+            return f"rgba(44, 51, 66, {glass_alpha(int(a) * 3 // 4)})"
+        return f"{rgb}, {glass_alpha(int(a))})"
 
     blur_mode = "clear" if eff_trans else "none"
+    accent = accent_hex(style)
 
     if style == "ios":
         return VideoStyleTokens(
@@ -295,7 +350,7 @@ def resolve_video_style_tokens(
             effective_transparency=eff_trans,
             effective_motion=eff_motion,
             is_light=light,
-            accent="#4FA3FF",
+            accent=accent,
             accent_secondary="#2563EB",
             menubar_bg=glass("rgba(22, 24, 34, 128)", "rgba(10, 12, 16, 48)"),
             menubar_border="rgba(255, 255, 255, 22)" if eff_trans else "rgba(255, 255, 255, 18)",
@@ -327,7 +382,7 @@ def resolve_video_style_tokens(
             input_border=ink(30),
             tab_active_bg=ink(26),
             slider_track=ink(72),
-            slider_fill="#4FA3FF",
+            slider_fill=accent,
             dwm_bar_mode=blur_mode,
             dwm_dialog_mode="none",
             shadow_rgba=shadow,
@@ -343,7 +398,7 @@ def resolve_video_style_tokens(
         effective_transparency=eff_trans,
         effective_motion=eff_motion,
         is_light=light,
-        accent="#38BDF8",
+        accent=accent,
         accent_secondary="#2563EB",
         menubar_bg=glass("rgba(24, 26, 36, 132)", "rgba(10, 12, 16, 46)"),
         menubar_border="rgba(255, 255, 255, 18)",
@@ -375,7 +430,7 @@ def resolve_video_style_tokens(
         input_border=ink(26),
         tab_active_bg=ink(22),
         slider_track=ink(56),
-        slider_fill="#38BDF8",
+        slider_fill=accent,
         dwm_bar_mode=blur_mode,
         dwm_dialog_mode="none",
         shadow_rgba=shadow,

@@ -26,7 +26,7 @@ namespace RvlUpdater
     internal static class Program
     {
         internal const string AppName = "RVL";
-        internal const string TargetVersion = "0.10.0";
+        internal const string TargetVersion = "0.10.1";
         internal const string PayloadResourceName = "RVL.Payload.pak";
         private const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RVL";
         private static readonly byte[] MagicBytes = Encoding.ASCII.GetBytes("RVLPAK1");

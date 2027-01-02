@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -26,7 +26,7 @@ from rvl.config.settings import (
 )
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
-from rvl.ui.icons import parse_ui_color
+from rvl.ui.frost import mark_frosted, paint_frosted_window
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
 
 
@@ -47,6 +47,7 @@ class CropPresetsDialog(QDialog):
             | Qt.WindowType.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        mark_frosted(self)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self._drag_offset = None
         self.config = config
@@ -56,7 +57,6 @@ class CropPresetsDialog(QDialog):
             reduce_motion=bool(getattr(config.interface, "reduce_motion", False)),
             backdrop=getattr(config.interface, "win11_backdrop", "acrylic"),
         )
-        self._dlg_bg = self._video_tokens.dialog_bg
         self._checkboxes: dict[str, QCheckBox] = {}
         self.setWindowTitle("Customize Crop Ratios")
         self.resize(400, 500)
@@ -194,7 +194,6 @@ class CropPresetsDialog(QDialog):
 
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         self._video_tokens = tokens
-        self._dlg_bg = tokens.dialog_bg if tokens.effective_transparency else tokens.solid_fallback_rgba
         self.setStyleSheet(
             f"""
             QDialog {{ background: transparent; color: {tokens.text_primary}; }}
@@ -256,12 +255,12 @@ class CropPresetsDialog(QDialog):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
-        p.setBrush(parse_ui_color(self._dlg_bg))
-        p.drawRoundedRect(r, self._corner_radius(), self._corner_radius())
+        paint_frosted_window(p, self, self._video_tokens, self._corner_radius())
         p.end()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

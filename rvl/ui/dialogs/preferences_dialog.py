@@ -6,8 +6,8 @@ from pathlib import Path
 import shutil
 import sys
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThreadPool
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPen
+from PySide6.QtCore import QSize, Qt, QThreadPool
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -65,7 +65,7 @@ from rvl.engine.win32_display import enumerate_gpu_adapters, set_windows_gpu_pre
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.storage.database import RvlDatabase
 from rvl.storage.sync_bundle import export_local_backup_zip, import_local_backup_zip, relocate_data_folder
-from rvl.ui.icons import parse_ui_color
+from rvl.ui.frost import mark_frosted, paint_frosted_window
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 from rvl.ui.tokens import (
     APP_STYLE_LABELS,
@@ -89,6 +89,7 @@ class PreferencesDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        mark_frosted(self)
         self._drag_offset = None
         self.config = config
         self.store = store
@@ -101,7 +102,6 @@ class PreferencesDialog(QDialog):
             reduce_motion=bool(getattr(config.interface, "reduce_motion", False)),
             backdrop=getattr(config.interface, "win11_backdrop", "acrylic"),
         )
-        self._dlg_bg = self._video_tokens.dialog_bg
         self.setWindowTitle("RVL Preferences")
         self.resize(860, 620)
 
@@ -154,8 +154,6 @@ class PreferencesDialog(QDialog):
 
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         self._video_tokens = tokens
-        dlg_bg = tokens.dialog_bg if tokens.effective_transparency else tokens.solid_fallback_rgba
-        self._dlg_bg = dlg_bg
         self.setStyleSheet(
             f"""
             QDialog {{
@@ -229,13 +227,12 @@ class PreferencesDialog(QDialog):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rad = 10.0 if self._video_tokens.app_style == "windows" else 22.0
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
-        p.setBrush(parse_ui_color(self._dlg_bg))
-        p.drawRoundedRect(r, rad, rad)
+        paint_frosted_window(p, self, self._video_tokens, 10.0 if self._video_tokens.app_style == "windows" else 22.0)
         p.end()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self.update()  # the glass shows whatever is behind the new place
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

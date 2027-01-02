@@ -1244,6 +1244,10 @@ class MpvController(QObject):
             opts["glsl-shaders"] = [*opts["glsl-shaders"], str(frost)]
             opts["glsl-shader-opts"] = {**opts["glsl-shader-opts"], **self._frost_opts}
 
+    @property
+    def frost_on(self) -> bool:
+        return bool(self._frost_on)
+
     def set_frost(self, on: bool, panels: list[tuple[float, float, float, float, float]]) -> None:
         """Blur the video behind these panels: (x, y, w, h, radius) in physical px from the picture's corner."""
         opts = {"fg_count": str(len(panels)), "fg_blur": f"{max(16, self._video_surface_height() // 32)}"}

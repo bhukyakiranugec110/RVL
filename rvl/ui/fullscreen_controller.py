@@ -32,7 +32,7 @@ from rvl.engine.track_formatter import format_expanded_status_details
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome, forward_key_to_owner
 from rvl.ui.seek_slider import SeekSlider, format_timestamp
-from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
+from rvl.ui.tokens import VideoStyleTokens, accent_hex, resolve_video_style_tokens
 
 
 def _draw_crisp_icon(kind: str, size: int = 16, color: str = "#F8FAFC") -> QIcon:
@@ -232,7 +232,7 @@ class _LiveAudioMeterBar(QWidget):
             p.drawRoundedRect(QRectF(0.0, 0.0, pw, h), 4.0, 4.0)
         if self._rms_norm > 0.01:
             rw = max(4.0, w * self._rms_norm)
-            p.setBrush(QColor("#38BDF8"))
+            p.setBrush(QColor(accent_hex()))
             p.drawRoundedRect(QRectF(0.0, 0.0, rw, h), 4.0, 4.0)
         if self._hold_norm > 0.02:
             hx = max(1.0, min(w - 2.0, w * self._hold_norm - 1.0))

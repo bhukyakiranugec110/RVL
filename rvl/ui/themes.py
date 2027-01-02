@@ -11,6 +11,7 @@ from rvl.ui.material import SOLID_BG
 from rvl.ui.tokens import (
     LiquidThemePalette,
     VideoStyleTokens,
+    accent_ink,
     resolve_liquid_palette,
     resolve_video_style_tokens,
 )
@@ -63,6 +64,8 @@ def apply_theme(
     else:
         accent = pal_tokens.accent
         accent2 = pal_tokens.accent_secondary
+
+    ink = accent_ink(accent)
 
     # Each of setStyle / setPalette / setStyleSheet restyles every widget in the app, so only touch what changed.
     styles = QStyleFactory.keys()
@@ -124,6 +127,8 @@ def apply_theme(
         tab_bg_unsel = "transparent" if vtok.app_style == "windows" else "rgba(255, 255, 255, 14)"
         tab_bdr_unsel = "transparent" if vtok.app_style == "windows" else "rgba(255, 255, 255, 22)"
         dlg_bg = vtok.solid_fallback_rgba if not vtok.effective_transparency else vtok.dialog_bg
+        ac = QColor(accent)
+        sel_soft = f"rgba({ac.red()}, {ac.green()}, {ac.blue()}, 85)"
         qss = f"""
         * {{ font-family: {font_stack}; }}
         QMainWindow, QWidget#MainRoot {{ background-color: {win_bg}; color: #FFFFFF; font-size: {font_sz}; }}
@@ -158,7 +163,7 @@ def apply_theme(
         QPushButton#BarBtn:checked {{ background-color: rgba(255, 255, 255, 52); border-color: rgba(255,255,255,95); color: #FFFFFF; }}
         QPushButton#PlayBtn {{
             background-color: {accent};
-            border: 1px solid rgba(255, 255, 255, 95); color: #FFFFFF; font-weight: 600;
+            border: 1px solid rgba(255, 255, 255, 95); color: {ink}; font-weight: 600;
             border-radius: {btn_rad}px; padding: {("6px 10px" if touch_mode else "3px 8px")};
         }}
         QGroupBox {{
@@ -168,18 +173,18 @@ def apply_theme(
         QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 6px; color: rgba(255, 255, 255, 220); }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget, QTreeWidget, QTreeView {{
             background-color: {input_bg}; color: #FFFFFF; border: 1px solid {vtok.input_border};
-            border-radius: {btn_rad}px; padding: 5px 9px; selection-background-color: rgba(56, 189, 248, 85);
+            border-radius: {btn_rad}px; padding: 5px 9px; selection-background-color: {sel_soft};
         }}
         QComboBox QAbstractItemView {{
             background-color: #181B24; color: #FFFFFF; border: 1px solid rgba(255, 255, 255, 36);
             border-radius: 6px; padding: 3px; outline: 0;
-            selection-background-color: {accent}; selection-color: #FFFFFF;
+            selection-background-color: {accent}; selection-color: {ink};
         }}
         QComboBox QAbstractItemView::item {{
             background-color: transparent; color: #FFFFFF; padding: 5px 10px; border-radius: 4px;
         }}
         QComboBox QAbstractItemView::item:selected {{
-            background-color: {accent}; color: #FFFFFF;
+            background-color: {accent}; color: {ink};
         }}
         QTabWidget::pane {{ border: 1px solid {vtok.section_border}; background-color: transparent; border-radius: {grp_rad}px; padding: 4px; }}
         QTabBar::tab {{
@@ -265,12 +270,12 @@ def apply_theme(
         QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 6px; color: #374151; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget, QTreeWidget, QTreeView {{
             background-color: rgba(255, 255, 255, 148); color: #111827; border: 1px solid {border_c};
-            border-radius: {l_btn_rad}px; padding: 5px 9px; selection-background-color: {accent}; selection-color: #FFFFFF;
+            border-radius: {l_btn_rad}px; padding: 5px 9px; selection-background-color: {accent}; selection-color: {ink};
         }}
         QComboBox QAbstractItemView {{
             background-color: #181B24; color: #FFFFFF; border: 1px solid rgba(255, 255, 255, 36);
             border-radius: 6px; padding: 3px; outline: 0;
-            selection-background-color: {accent}; selection-color: #FFFFFF;
+            selection-background-color: {accent}; selection-color: {ink};
         }}
         QTabWidget::pane {{ border: 1px solid {border_c}; background-color: rgba(255, 255, 255, 138); border-radius: {l_grp_rad}px; padding: 4px; }}
         QTabBar::tab {{

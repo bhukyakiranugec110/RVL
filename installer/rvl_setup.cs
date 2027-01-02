@@ -80,7 +80,7 @@ namespace RvlSetup
     internal static class Program
     {
         private const string AppName = "RVL";
-        private const string AppVersion = "0.10.0";
+        private const string AppVersion = "0.10.1";
         private const string AppPublisher = "RVL Contributors";
         private const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RVL";
         private const string FullUninstallRegKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RVL";
@@ -1480,7 +1480,7 @@ namespace RvlSetup
             _folderPayloadDir = folderPayloadDir;
             ExitCode = 0;
 
-            Text = "RVL Setup — v0.10.0";
+            Text = "RVL Setup — v0.10.1";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = true;
@@ -1520,7 +1520,7 @@ namespace RvlSetup
             lblTitle.Location = new Point(78, 14);
 
             Label lblSub = new Label();
-            lblSub.Text = "Version 0.10.0 (64-bit Windows • Standalone Installer)";
+            lblSub.Text = "Version 0.10.1 (64-bit Windows • Standalone Installer)";
             lblSub.ForeColor = Color.FromArgb(190, 200, 215);
             lblSub.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
             lblSub.AutoSize = true;

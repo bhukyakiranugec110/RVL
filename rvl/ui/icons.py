@@ -279,7 +279,7 @@ def draw_line_icon(
         p.drawLine(QPointF(14.8, 11.8), QPointF(17.5, 11.8))
         p.drawLine(QPointF(6.5, 15.2), QPointF(10.5, 15.2))
         p.drawLine(QPointF(12.8, 15.2), QPointF(17.5, 15.2))
-    elif name == "seek_back_10":
+    elif name.startswith("seek_back_"):
         p.drawArc(QRectF(5.0, 5.0, 14.0, 14.0), -110 * 16, -290 * 16)
         p.drawPolyline(QPolygonF([QPointF(7.2, 4.0), QPointF(4.8, 7.8), QPointF(8.8, 8.8)]))
         p.setFont(p.font())
@@ -287,15 +287,15 @@ def draw_line_icon(
         f.setPixelSize(7)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(QRectF(6.0, 7.5, 12.0, 10.0), Qt.AlignmentFlag.AlignCenter, "10")
-    elif name == "seek_fwd_10":
+        p.drawText(QRectF(6.0, 7.5, 12.0, 10.0), Qt.AlignmentFlag.AlignCenter, name.rsplit("_", 1)[1])
+    elif name.startswith("seek_fwd_"):
         p.drawArc(QRectF(5.0, 5.0, 14.0, 14.0), -70 * 16, 290 * 16)
         p.drawPolyline(QPolygonF([QPointF(16.8, 4.0), QPointF(19.2, 7.8), QPointF(15.2, 8.8)]))
         f = p.font()
         f.setPixelSize(7)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(QRectF(6.0, 7.5, 12.0, 10.0), Qt.AlignmentFlag.AlignCenter, "10")
+        p.drawText(QRectF(6.0, 7.5, 12.0, 10.0), Qt.AlignmentFlag.AlignCenter, name.rsplit("_", 1)[1])
     elif name == "gauge":
         p.drawArc(QRectF(4.0, 6.0, 16.0, 16.0), 0 * 16, 180 * 16)
         p.drawLine(QPointF(12.0, 14.0), QPointF(16.2, 9.6))

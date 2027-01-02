@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -710,11 +711,18 @@ class InterfaceConfig:
     reduce_transparency: bool = False
     force_transparency: bool = False  # keep glass while Windows 'Transparency effects' is off
     reduce_motion: bool = False
-    apply_startup_defaults: bool = True
+    accent_color: str = ""  # "" = RVL's own blue | "windows" = follow Windows | "#RRGGBB"
+    glass_solidity: int = 30  # 0 = clearest glass .. 100 = almost solid; 30 is the designed look
     ask_default_player: bool = False
     start_fullscreen: bool = True
+    start_maximized: bool = False
+    start_view: str = "home"  # home | library | last (the last video or song)
+    start_speed: float = 1.0
+    start_setup: str = ""  # name of the saved setup RVL opens with; "" = everything the way it was left
+    setups: dict[str, dict[str, Any]] = field(default_factory=dict)
+    skip_seconds: int = 10  # left / right arrow and the skip buttons
+    volume_step: int = 5  # up / down arrow and the mouse wheel
     auto_check_updates: bool = False
-    startup_defaults: dict[str, Any] = field(default_factory=dict)
     recent_files: list[str] = field(default_factory=list)
 
 
@@ -838,6 +846,7 @@ class AudioConfig:
     active_output_profile: str = "headphones"  # headphones | speakers
     output_profiles: dict[str, dict[str, Any]] = field(default_factory=default_output_profiles)
     volume: float = 100.0
+    start_volume: int = -1  # -1 = same as last time, 0..200 = always open at this volume
     muted: bool = False
     link_windows_volume: bool = False
     gapless: str = "weak"  # weak | yes | no
@@ -888,6 +897,7 @@ class AudioConfig:
         }
     )
     default_audio_profile: str = "RVK"
+    start_profile_always: bool = False  # open with default_audio_profile even after the sound was hand-tuned
     normalizer_enabled: bool = False
     # Audiophile Mode (optional, off by default): neutral chain, exclusive output, parametric EQ, DSD direct
     audiophile_mode: bool = False
@@ -966,7 +976,7 @@ class AdvancedConfig:
 @dataclass
 class AppConfig:
     schema_version: int = CURRENT_SCHEMA_VERSION
-    ui_revision: int = 4
+    ui_revision: int = 5
     interface: InterfaceConfig = field(default_factory=InterfaceConfig)
     video: VideoConfig = field(default_factory=VideoConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -984,7 +994,7 @@ class AppConfig:
     def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
         migrated = migrate_config_dict(data)
         cfg = cls()
-        cfg.ui_revision = int(migrated.get("ui_revision") or 4)
+        cfg.ui_revision = int(migrated.get("ui_revision") or 5)
         _merge_dataclass(cfg.interface, migrated.get("interface"))
         _merge_dataclass(cfg.video, migrated.get("video"))
         _merge_dataclass(cfg.audio, migrated.get("audio"))
@@ -1054,12 +1064,22 @@ class AppConfig:
             cfg.interface.appearance_preset = "auto"
         cfg.interface.reduce_transparency = bool(cfg.interface.reduce_transparency)
         cfg.interface.reduce_motion = bool(cfg.interface.reduce_motion)
-        cfg.interface.apply_startup_defaults = bool(getattr(cfg.interface, "apply_startup_defaults", True))
         cfg.interface.ask_default_player = bool(getattr(cfg.interface, "ask_default_player", False))
         cfg.interface.start_fullscreen = bool(getattr(cfg.interface, "start_fullscreen", True))
         cfg.interface.auto_check_updates = bool(getattr(cfg.interface, "auto_check_updates", False))
-        if not isinstance(getattr(cfg.interface, "startup_defaults", None), dict):
-            cfg.interface.startup_defaults = {}
+        ic = cfg.interface
+        if ic.accent_color != "windows" and not re.fullmatch(r"#[0-9A-Fa-f]{6}", ic.accent_color):
+            ic.accent_color = ""
+        ic.glass_solidity = max(0, min(100, int(ic.glass_solidity)))
+        if ic.start_view not in ("home", "library", "last"):
+            ic.start_view = "home"
+        ic.start_speed = max(0.25, min(4.0, float(ic.start_speed or 1.0)))
+        ic.skip_seconds = max(1, min(120, int(ic.skip_seconds)))
+        ic.volume_step = max(1, min(20, int(ic.volume_step)))
+        ic.setups = {str(k): v for k, v in ic.setups.items() if str(k).strip() and isinstance(v, dict)}
+        if ic.start_setup not in ic.setups:
+            ic.start_setup = ""
+        cfg.audio.start_volume = max(-1, min(200, int(cfg.audio.start_volume)))
         cfg.audio.comp_rms_peak = max(0.0, min(1.0, float(cfg.audio.comp_rms_peak)))
         cfg.audio.comp_attack_ms = max(0.1, min(2000.0, float(cfg.audio.comp_attack_ms)))
         cfg.audio.comp_release_ms = max(1.0, min(9000.0, float(cfg.audio.comp_release_ms)))
@@ -1360,6 +1380,33 @@ def migrate_config_dict(data: dict[str, Any]) -> dict[str, Any]:
         aud4.setdefault("regular_audio_profile", "Vocal & Acoustic Clarity")
         out["audio"] = aud4
         out["ui_revision"] = 4
+
+    # v0.10.1 (ui_revision < 5): the old "startup defaults" copy was put back at every start, so a newly chosen
+    # app style or backdrop never lasted. Looks are now simply remembered; the other saved parts become a setup.
+    if int(out.get("ui_revision") or 0) < 5 and bool(data):
+        iface5 = dict(out.get("interface") or {})
+        old = iface5.pop("startup_defaults", None)
+        auto = bool(iface5.pop("apply_startup_defaults", True))
+        if isinstance(old, dict):
+            parts = {
+                new: {k: v for k, v in old[key].items() if k not in _SETUP_SKIP.get(new, ())}
+                for key, new in (
+                    ("video", "picture"),
+                    ("video_geometry", "shape"),
+                    ("audio", "sound"),
+                    ("subtitles", "subtitles"),
+                    ("playback", "playback"),
+                )
+                if isinstance(old.get(key), dict)
+            }
+            if isinstance(old.get("audio_eq"), dict):
+                parts["sound"] = {**parts.get("sound", {}), **old["audio_eq"]}
+            if parts:
+                iface5["setups"] = {**(iface5.get("setups") or {}), OLD_DEFAULTS_SETUP: parts}
+                if auto:
+                    iface5["start_setup"] = OLD_DEFAULTS_SETUP
+        out["interface"] = iface5
+        out["ui_revision"] = 5
     return out
 
 
@@ -1411,18 +1458,21 @@ class ConfigStore:
         try:
             data = json.loads(self.config_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                needs_migration_persist = int(data.get("ui_revision") or 0) < 4
+                needs_migration_persist = int(data.get("ui_revision") or 0) < 5
                 cfg = AppConfig.from_dict(data)
                 cfg.video.crop = ""
                 cfg.video.panscan = 0.0
-                if cfg.audio.default_audio_profile and not cfg.audio.user_tuned and not (cfg.audio.bit_perfect or cfg.video.profile == "bit_perfect"):
+                keep_sound = cfg.audio.user_tuned and not cfg.audio.start_profile_always
+                if cfg.audio.default_audio_profile and not keep_sound and not (cfg.audio.bit_perfect or cfg.video.profile == "bit_perfect"):
                     apply_audio_profile_to_config(cfg.audio, cfg.audio.default_audio_profile)
                 if cfg.video.default_color_profile and cfg.video.profile != "bit_perfect":
                     apply_color_profile_to_config(cfg.video, cfg.video.default_color_profile)
-                if cfg.interface.apply_startup_defaults and cfg.interface.startup_defaults:
-                    apply_saved_startup_defaults(cfg)
+                if cfg.interface.start_setup:
+                    apply_setup(cfg, cfg.interface.start_setup, SETUP_START_PARTS)
+                if cfg.audio.start_volume >= 0 and not cfg.audio.bit_perfect:
+                    cfg.audio.volume = float(cfg.audio.start_volume)
                 if needs_migration_persist:
-                    cfg.ui_revision = 4
+                    cfg.ui_revision = 5
                     try:
                         self.save(cfg)
                     except Exception:
@@ -1480,124 +1530,162 @@ class ConfigStore:
             self._last_resume_write = None
 
 
-# --- User-Saved Startup Defaults Helpers ---
+# --- Saved setups: named copies of the user's settings that can be put back with one click ---
 
-_PROTECTED_INTERFACE_KEYS = {
-    "startup_defaults",
-    "apply_startup_defaults",
-    "ask_default_player",
-    "recent_files",
-    "last_open_dir",
+OLD_DEFAULTS_SETUP = "My saved defaults"  # name given to "startup defaults" saved by RVL 0.10.0 and older
+
+SETUP_PARTS: tuple[tuple[str, str], ...] = (
+    ("picture", "Picture and color"),
+    ("shape", "Crop, zoom and rotation"),
+    ("sound", "Sound and equalizer"),
+    ("subtitles", "Subtitle style"),
+    ("playback", "Speed, repeat and shuffle"),
+    ("look", "App style, backdrop and colors"),
+)
+# A setup never changes the look by itself at startup: style and backdrop always stay the way they were left.
+SETUP_START_PARTS = ("picture", "shape", "sound", "subtitles", "playback")
+
+_SHAPE_KEYS = ("crop", "aspect_override", "panscan", "rotate", "hflip", "vflip", "unscaled")
+_LOOK_KEYS = (
+    "app_style",
+    "win11_backdrop",
+    "appearance_preset",
+    "accent_color",
+    "glass_solidity",
+    "reduce_transparency",
+    "reduce_motion",
+)
+# Things that belong to this PC or to the user's own collections, which an older copy must not put back.
+_SETUP_SKIP: dict[str, tuple[str, ...]] = {
+    "picture": _SHAPE_KEYS
+    + (
+        "saved_looks",
+        "default_color_profile",
+        "per_monitor_display_overrides",
+        "enabled_crops",
+        "gpu_api",
+        "gpu_adapter",
+        "hw_screen_brightness",
+        "hdr_popup_shown_count",
+        "max_speed",
+        "per_file_settings_enabled",
+        "snapshot_dir",
+        "snapshot_format",
+    ),
+    "sound": (
+        "device",
+        "custom_eq_presets",
+        "custom_audio_profiles",
+        "default_audio_profile",
+        "start_profile_always",
+        "start_volume",
+        "active_output_profile",
+        "audio_delay",
+        "preferred_audio_langs",
+    ),
+    "subtitles": ("delay", "secondary_delay", "secondary_sid", "preferred_sub_langs"),
 }
 
-_VIDEO_GEOMETRY_KEYS = ("crop", "aspect_override", "panscan", "rotate", "hflip", "vflip", "unscaled")
 
-_AUDIO_EQ_KEYS = (
-    "eq_enabled",
-    "eq_preset_name",
-    "eq_bands_count",
-    "eq_freq_mode",
-    "eq_2pass",
-    "preamp_db",
-    "eq_bands",
-    "eq_engine",
+def capture_setup(
+    config: AppConfig, playback: dict[str, Any] | None = None, parts: tuple[str, ...] | list[str] | None = None
+) -> dict[str, Any]:
+    """Copy the wanted parts of the current settings. ``playback`` comes from the player (speed, pitch, repeat, shuffle)."""
+    want = set(parts) if parts is not None else {p for p, _ in SETUP_PARTS}
+    out: dict[str, Any] = {}
+    for part, section in (("picture", config.video), ("sound", config.audio), ("subtitles", config.subtitles)):
+        if part in want:
+            out[part] = {k: v for k, v in asdict(section).items() if k not in _SETUP_SKIP[part]}
+    if "shape" in want:
+        out["shape"] = {k: getattr(config.video, k) for k in _SHAPE_KEYS}
+    if "look" in want:
+        out["look"] = {k: getattr(config.interface, k) for k in _LOOK_KEYS}
+    if "playback" in want and playback:
+        out["playback"] = dict(playback)
+    return out
+
+
+def apply_setup(config: AppConfig, name: str, parts: tuple[str, ...] | list[str] | None = None) -> list[str]:
+    """Put a saved setup back onto *config*; returns the parts used (the caller applies "playback" to the player)."""
+    setup = config.interface.setups.get(name)
+    if not isinstance(setup, dict):
+        return []
+    targets = {
+        "picture": config.video,
+        "shape": config.video,
+        "sound": config.audio,
+        "subtitles": config.subtitles,
+        "look": config.interface,
+    }
+    used: list[str] = []
+    for part, _label in SETUP_PARTS:
+        data = setup.get(part)
+        if not isinstance(data, dict) or (parts is not None and part not in parts):
+            continue
+        if part in targets:
+            allowed = {"shape": _SHAPE_KEYS, "look": _LOOK_KEYS}.get(part)
+            skip = _SETUP_SKIP.get(part, ())
+            keep = {k: v for k, v in data.items() if (allowed is None or k in allowed) and k not in skip}
+            _merge_dataclass(targets[part], copy.deepcopy(keep))
+        used.append(part)
+    return used
+
+
+def clean_setup_name(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()[:40]
+
+
+RESET_AREAS: tuple[tuple[str, str, str], ...] = (
+    ("picture", "Picture", "Color, HDR, upscaling, crop and zoom. Your saved looks stay."),
+    ("sound", "Sound", "Volume, equalizer, surround and effects. Your own presets stay."),
+    ("subtitles", "Subtitles", "Font, size, color and position."),
+    ("look", "Look", "App style, backdrop, colors and glass."),
+    ("controls", "Keyboard and mouse", "Every shortcut, mouse button and skip length."),
+    ("opening", "Opening and playing", "Everything on the first two pages of this window."),
+)
+_OPENING_KEYS = (
+    "start_fullscreen",
+    "start_maximized",
+    "remember_window",
+    "start_view",
+    "start_speed",
+    "start_setup",
+    "single_instance",
+    "single_instance_mode",
+    "resume_playback",
+    "auto_check_updates",
+    "inhibit_sleep",
 )
 
 
-def _apply_filtered_fields(target: Any, data: dict[str, Any], *, skip: set[str] | None = None) -> None:
-    if not isinstance(data, dict):
-        return
-    for k, val in data.items():
-        if skip and k in skip:
-            continue
-        if not hasattr(target, k):
-            continue
-        cur = getattr(target, k)
-        if isinstance(val, list) and isinstance(cur, list):
-            setattr(target, k, list(val))
-        elif isinstance(val, dict) and isinstance(cur, dict):
-            setattr(target, k, dict(val))
-        else:
-            setattr(target, k, val)
+def reset_area(config: AppConfig, area: str) -> None:
+    """Return one area to RVL's original settings without touching the user's own collections."""
+    fresh = AppConfig()
+    if fresh.audio.default_audio_profile:
+        apply_audio_profile_to_config(fresh.audio, fresh.audio.default_audio_profile)
 
+    def take(name: str, keys: Any) -> None:
+        src, dst = getattr(fresh, name), getattr(config, name)
+        for k in keys:
+            setattr(dst, k, copy.deepcopy(getattr(src, k)))
 
-def save_section_default(config: AppConfig, section: str, extra: dict[str, Any] | None = None) -> None:
-    """Snapshot the requested settings section into config.interface.startup_defaults."""
-    store = config.interface.startup_defaults
-    if not isinstance(store, dict):
-        store = {}
-        config.interface.startup_defaults = store
-
-    if section == "video":
-        d = asdict(config.video)
-        for k in _VIDEO_GEOMETRY_KEYS:
-            d.pop(k, None)
-        store["video"] = d
-    elif section == "video_geometry":
-        store["video_geometry"] = {k: getattr(config.video, k) for k in _VIDEO_GEOMETRY_KEYS}
-    elif section == "audio":
-        store["audio"] = asdict(config.audio)
-    elif section == "audio_eq":
-        store["audio_eq"] = {
-            k: (list(getattr(config.audio, k)) if isinstance(getattr(config.audio, k), list) else getattr(config.audio, k))
-            for k in _AUDIO_EQ_KEYS
-        }
-    elif section == "subtitles":
-        store["subtitles"] = asdict(config.subtitles)
-    elif section == "interface":
-        d = asdict(config.interface)
-        for k in _PROTECTED_INTERFACE_KEYS:
-            d.pop(k, None)
-        store["interface"] = d
-    elif section == "playback":
-        store["playback"] = dict(extra or {})
-    elif section == "all":
-        save_section_default(config, "video")
-        save_section_default(config, "video_geometry")
-        save_section_default(config, "audio")
-        save_section_default(config, "subtitles")
-        save_section_default(config, "interface")
-        if extra is not None:
-            save_section_default(config, "playback", extra)
-
-
-def clear_section_default(config: AppConfig, section: str) -> None:
-    store = config.interface.startup_defaults
-    if not isinstance(store, dict):
-        return
-    if section == "all":
-        store.clear()
-    else:
-        store.pop(section, None)
-
-
-def apply_saved_startup_defaults(config: AppConfig, sections: list[str] | tuple[str, ...] | None = None) -> list[str]:
-    """Apply saved startup defaults onto *config* and return the list of section names applied."""
-    store = config.interface.startup_defaults
-    if not isinstance(store, dict) or not store:
-        return []
-    wanted = set(sections) if sections is not None else set(store.keys())
-    applied: list[str] = []
-
-    if "video" in wanted and isinstance(store.get("video"), dict):
-        _apply_filtered_fields(config.video, store["video"], skip=set(_VIDEO_GEOMETRY_KEYS))
-        applied.append("video")
-    if "video_geometry" in wanted and isinstance(store.get("video_geometry"), dict):
-        _apply_filtered_fields(config.video, store["video_geometry"])
-        applied.append("video_geometry")
-    if "audio" in wanted and isinstance(store.get("audio"), dict):
-        _apply_filtered_fields(config.audio, store["audio"])
-        applied.append("audio")
-    if "audio_eq" in wanted and isinstance(store.get("audio_eq"), dict):
-        _apply_filtered_fields(config.audio, store["audio_eq"])
-        applied.append("audio_eq")
-    if "subtitles" in wanted and isinstance(store.get("subtitles"), dict):
-        _apply_filtered_fields(config.subtitles, store["subtitles"])
-        applied.append("subtitles")
-    if "interface" in wanted and isinstance(store.get("interface"), dict):
-        _apply_filtered_fields(config.interface, store["interface"], skip=_PROTECTED_INTERFACE_KEYS)
-        applied.append("interface")
-    if "playback" in wanted and isinstance(store.get("playback"), dict):
-        applied.append("playback")
-    return applied
-
+    if area == "picture":
+        keep = ("saved_looks", "enabled_crops", "gpu_api", "gpu_adapter", "hdr_popup_shown_count", "snapshot_dir",
+                "snapshot_format", "max_speed", "per_file_settings_enabled")
+        take("video", [k for k in asdict(fresh.video) if k not in keep])
+    elif area == "sound":
+        keep = ("device", "custom_eq_presets", "custom_audio_profiles", "active_output_profile", "preferred_audio_langs")
+        take("audio", [k for k in asdict(fresh.audio) if k not in keep])
+    elif area == "subtitles":
+        take("subtitles", [k for k in asdict(fresh.subtitles) if k != "preferred_sub_langs"])
+    elif area == "look":
+        take("interface", _LOOK_KEYS)
+    elif area == "controls":
+        config.hotkeys, config.mouse_bindings = default_hotkey_bindings(), default_mouse_bindings()
+        take("interface", ("skip_seconds", "volume_step", "auto_hide_cursor_ms", "touch_mode"))
+    elif area == "opening":
+        take("interface", _OPENING_KEYS)
+        take("audio", ("start_volume", "preferred_audio_langs"))
+        take("subtitles", ("preferred_sub_langs",))
+        take("playlist", ("repeat_mode", "shuffle", "auto_advance"))
+        take("video", ("per_file_settings_enabled",))

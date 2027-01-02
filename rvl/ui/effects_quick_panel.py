@@ -28,6 +28,7 @@ from rvl.config.settings import AppConfig
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import apply_quality_profile_to_config
 from rvl.engine.win32_shell import apply_rounded_window_region
+from rvl.ui.frost import mark_frosted
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome, forward_key_to_owner
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
 
@@ -58,6 +59,7 @@ class EffectsQuickPanel(QWidget):
     ) -> None:
         super().__init__(owner, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        mark_frosted(self)
         self.setWindowTitle("Quick Effects")
         self.config = config
         self.mpv_ctrl = mpv_ctrl

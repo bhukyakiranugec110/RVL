@@ -64,7 +64,7 @@ def test_m1_hotkeys_hdr_validation_and_ui_revision_3_migration(tmp_path: Path) -
         "ui_revision": 2,
         "hotkeys": {"frame_step": "E", "frame_step_back": "Shift+E", "toggle_stats": "I", "mark_in": "I"},
     })
-    assert mig["ui_revision"] == 4
+    assert mig["ui_revision"] == 5
     assert mig["hotkeys"]["frame_step"] == "W"
     assert mig["hotkeys"]["frame_step_back"] == "E"
     assert mig["hotkeys"]["cycle_hdr_mode"] == "Shift+H"
@@ -79,7 +79,7 @@ def test_m1_hotkeys_hdr_validation_and_ui_revision_3_migration(tmp_path: Path) -
         "ui_revision": 2,
         "hotkeys": {"frame_step": "F5", "frame_step_back": "F4"},
     })
-    assert mig_custom["ui_revision"] == 4
+    assert mig_custom["ui_revision"] == 5
     assert mig_custom["hotkeys"]["frame_step"] == "F5"
     assert mig_custom["hotkeys"]["frame_step_back"] == "F4"
 
@@ -99,6 +99,6 @@ def test_m1_hotkeys_hdr_validation_and_ui_revision_3_migration(tmp_path: Path) -
         encoding="utf-8",
     )
     loaded = ConfigStore(base_dir=tmp_path).load()
-    assert loaded.ui_revision == 4
+    assert loaded.ui_revision == 5
     assert loaded.hotkeys["frame_step"] == "W"
     assert loaded.hotkeys["frame_step_back"] == "E"

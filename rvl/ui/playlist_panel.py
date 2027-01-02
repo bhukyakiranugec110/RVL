@@ -25,6 +25,7 @@ from rvl.playlist.item import PlaylistItem
 from rvl.playlist.manager import PlaylistManager
 from rvl.ui.icons import line_icon
 from rvl.ui.seek_slider import format_timestamp
+from rvl.ui.tokens import accent_hex
 
 MIME_RVL_ITEMS = "application/x-rvl-playlist-items"
 
@@ -447,7 +448,7 @@ class PlaylistPanel(QWidget):
                 lw_item.setData(Qt.ItemDataRole.UserRole, idx)
                 lw_item.setToolTip(item.disc_device or item.path)
                 if idx == pm.current_index:
-                    lw_item.setIcon(line_icon("play", 13, "#38BDF8"))
+                    lw_item.setIcon(line_icon("play", 13, accent_hex()))
                     f = QFont(lw_item.font())
                     f.setBold(True)
                     lw_item.setFont(f)
