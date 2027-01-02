@@ -1,0 +1,44 @@
+name: Something is not working
+description: A crash, a wrong picture or sound, or a button that does nothing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Issues are public. Please leave out names, emails and private folder paths."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      placeholder: "1. Open ...\n2. Click ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RVL version
+      description: "Help > About"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options: ["Windows 11", "Windows 10"]
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and screen
+      placeholder: "For example: Intel Iris Xe, normal (SDR) laptop screen"
+  - type: textarea
+    id: file
+    attributes:
+      label: The file you played
+      description: "Type, resolution, HDR or not. Tools > Stats for Nerds shows this."
