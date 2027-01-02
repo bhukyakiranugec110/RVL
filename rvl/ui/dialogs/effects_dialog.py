@@ -1704,7 +1704,7 @@ class EffectsDialog(QDialog):
             self._update_audio_banner()
             self.audiophile_page.refresh()
             ep = self.mpv_ctrl.get_audio_endpoint_info()
-            ep_kind = "Bluetooth A2DP" if ep.is_bluetooth else ("Headphones / AUX" if ep.is_headphones else "Speakers")
+            ep_kind = "Bluetooth" if ep.is_bluetooth else ("Headphones / AUX" if ep.is_headphones else "Speakers")
             self.lbl_endpoint_info.setText(
                 f"Active Audio Output: {ep.friendly_name or 'Default'} [{ep_kind}] • "
                 f"{ep.sample_rate} Hz {ep.bits_per_sample}-bit Float Mix • WASAPI Period: {ep.period_ms:.1f} ms"

@@ -384,7 +384,7 @@ def build_sound_path(live: dict[str, Any]) -> SoundPath:
 
     bt = bool(live.get("is_bluetooth"))
     stages.append(
-        PathStage("Device", str(live.get("device") or "Default device"), "Bluetooth compresses the sound again" if bt else "", "warn" if bt else "same")
+        PathStage("Device", str(live.get("device") or "Default device"), "Bluetooth compresses the sound again" + (f" ({live['codec']})" if live.get("codec") else "") if bt else "", "warn" if bt else "same")
     )
 
     if bt:

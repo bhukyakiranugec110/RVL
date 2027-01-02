@@ -737,6 +737,7 @@ class AudioEndpointInfo:
     valid_bits_per_sample: int = 0
     avg_bytes_per_sec: int = 0
     format_tag: int = 0
+    hw_format: tuple[int, int, int] = (0, 0, 0)  # rate, channels, bits that Windows sends to the hardware in shared mode
 
     @property
     def bitrate_bps(self) -> int:
@@ -827,6 +828,7 @@ def query_active_audio_endpoint_info(preferred_device: str = "auto") -> AudioEnd
         CLSID_MMDeviceEnumerator = GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
         PKEY_FriendlyName = PROPERTYKEY(GUID("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), 14)
         PKEY_Enumerator = PROPERTYKEY(GUID("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), 24)
+        PKEY_DeviceFormat = PROPERTYKEY(GUID("{F19F064D-082C-4E27-BC73-6882A1BB8E4C}"), 0)
         PKEY_FormFactor = PROPERTYKEY(GUID("{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E}"), 0)
 
         ole32 = ctypes.windll.ole32
@@ -867,6 +869,17 @@ def query_active_audio_endpoint_info(preferred_device: str = "auto") -> AudioEnd
                     except Exception:
                         pass
                 return default
+
+            def _read_prop_blob(ps, key) -> bytes:
+                pv = ps.GetValue(ctypes.byref(key))
+                try:
+                    size = int(ctypes.c_uint32(pv.val or 0).value)
+                    return ctypes.string_at(pv.val2, size) if pv.vt == 65 and pv.val2 and 16 <= size <= 128 else b""
+                finally:
+                    try:
+                        ole32.PropVariantClear(ctypes.byref(pv))
+                    except Exception:
+                        pass
 
             dev = None
             target = (preferred_device or "auto").strip()
@@ -911,6 +924,8 @@ def query_active_audio_endpoint_info(preferred_device: str = "auto") -> AudioEnd
                 info.friendly_name = _read_prop_str(ps, PKEY_FriendlyName)
                 info.enumerator_name = _read_prop_str(ps, PKEY_Enumerator)
                 info.form_factor = _read_prop_u32(ps, PKEY_FormFactor, -1)
+                hw = parse_waveformat_bytes(_read_prop_blob(ps, PKEY_DeviceFormat))
+                info.hw_format = tuple(int(hw.get(k) or 0) for k in ("sample_rate", "channels", "valid_bits_per_sample"))
             except Exception:
                 pass
 
@@ -949,9 +964,7 @@ def query_active_audio_endpoint_info(preferred_device: str = "auto") -> AudioEnd
             enum_u = info.enumerator_name.upper()
             name_l = info.friendly_name.lower()
             info.is_bluetooth = bool(
-                "BTHENUM" in enum_u
-                or "BTHHFENUM" in enum_u
-                or enum_u == "BTH"
+                enum_u.startswith("BTH")  # BTHENUM music, BTHHFENUM calls, BTHLE... LE Audio
                 or "bluetooth" in name_l
                 or "a2dp" in name_l
                 or "hands-free" in name_l

@@ -478,6 +478,7 @@ class InterfaceConfig:
     start_speed: float = 1.0
     start_setup: str = ""  # name of the saved setup RVL opens with; "" = everything the way it was left
     setups: dict[str, dict[str, Any]] = field(default_factory=dict)
+    bluetooth_codecs: dict[str, dict[str, Any]] = field(default_factory=dict)  # sound device id -> last codec reading
     skip_seconds: int = 10  # left / right arrow and the skip buttons
     volume_step: int = 5  # up / down arrow and the mouse wheel
     auto_check_updates: bool = False

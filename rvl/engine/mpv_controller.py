@@ -60,6 +60,7 @@ from rvl.engine.track_formatter import (
     is_lossless_audio_codec,
     resolve_hdr_display_state,
 )
+from rvl.engine.bluetooth_codec import CodecReading, describe_output, read_alternative_driver
 from rvl.engine.win32_display import (
     AudioEndpointInfo,
     HardwareBrightnessManager,
@@ -986,8 +987,16 @@ class MpvController(QObject):
                 "muted": bool(self.get_prop("mute", False)),
                 "device": self._audio_endpoint_info.friendly_name,
                 "is_bluetooth": self._audio_endpoint_info.is_bluetooth,
+                "codec": self.bluetooth_codec().codec if self._audio_endpoint_info.is_bluetooth else "",
             }
         )
+
+    def bluetooth_codec_is_live(self) -> bool:
+        return read_alternative_driver() is not None
+
+    def bluetooth_codec(self) -> CodecReading:
+        """Codec of the Bluetooth device in use: live from the alternative driver, else the last one read."""
+        return read_alternative_driver() or CodecReading.from_dict(self.config.interface.bluetooth_codecs.get(self._audio_endpoint_info.device_id))
 
     def set_static_lufs_trim(self, trim_db: float) -> None:
         clamped = max(-18.0, min(6.0, float(trim_db)))
@@ -1309,6 +1318,7 @@ class MpvController(QObject):
             or ep.avg_bytes_per_sec != prev.avg_bytes_per_sec
             or ep.channels != prev.channels
             or ep.friendly_name != prev.friendly_name
+            or ep.hw_format != prev.hw_format
         )
         if not (changed_id or changed_rate or changed_bt or changed_fmt):
             return
@@ -1341,6 +1351,7 @@ class MpvController(QObject):
                 or ep.avg_bytes_per_sec != prev.avg_bytes_per_sec
                 or ep.channels != prev.channels
                 or ep.friendly_name != prev.friendly_name
+                or ep.hw_format != prev.hw_format
             )
         ):
             self.audio_endpoint_changed.emit(ep)
@@ -2584,6 +2595,17 @@ class MpvController(QObject):
                     self._last_cpu_100ns = cpu_100
                     self._last_cpu_wall = now_wall
             uptime_s = max(0.0, now_wall - self._proc_start_monotonic)
+            link = describe_output(
+                is_bluetooth=bool(ep.is_bluetooth),
+                enumerator=ep.enumerator_name,
+                device_name=ep.friendly_name,
+                mix_rate=mix_sr,
+                out_format=out_fmt,
+                pcm_bitrate=device_bitrate_str,
+                hw_format=(0, 0, 0) if is_exclusive else ep.hw_format,
+                playing=output_active,
+                reading=self.bluetooth_codec() if ep.is_bluetooth else None,
+            )
 
             return {
                 "idle": idle,
@@ -2824,6 +2846,7 @@ class MpvController(QObject):
                 "device_out_format": out_fmt,
                 "device_bitrate_bps": device_bitrate_bps,
                 "device_bitrate_str": device_bitrate_str,
+                **link,
                 "device_mix_rate_hz": mix_sr,
                 "device_mix_channels": mix_ch,
                 "device_mix_bits": mix_bits,

@@ -50,8 +50,9 @@ It is a full music player too.
 - **Video profiles.** RVL tells movies, TV series, anime and short videos apart and gives each its own picture. **None** switches every effect off.
 - **Player keys.** Click for the previous or next file or chapter, and hold to wind at 4×.
 - **Color palettes.** Five looks that change the whole app with one click.
+- **Real output bitrate and Bluetooth codec** (0.11.1). Stats for Nerds shows what reaches your speakers or headphones, not only what the file holds. See [Sound output in the stats](#sound-output-in-the-stats).
 - **More frosted glass.** Drop-down lists and hints now match the rest of RVL.
-- **Fixed:** the picture could sit too high in full screen, and a sound profile chosen for one file was forgotten.
+- **Fixed:** the picture could sit too high in full screen, a sound profile chosen for one file was forgotten, and the album cover could cover the song title in Touch Mode.
 
 All changes are in the [release notes](https://github.com/bhukyakiranugec110/RVL/releases/latest).
 
@@ -203,8 +204,25 @@ Rendering uses libmpv and libplacebo with Direct3D 11, and Vulkan as a fallback.
 | **Volume tools** | Normalizer for movies, fuller sound at low volume, and ReplayGain |
 | **Headphone and speaker profiles** | RVL can switch when you plug in headphones or connect Bluetooth |
 | **Output** | WASAPI Exclusive, and HDMI passthrough for AC-3, E-AC-3, DTS, DTS-HD and TrueHD |
+| **Output codec and bitrate** (New) | Shows what really reaches your device. For Bluetooth: the codec in use (such as SBC, AAC, aptX or LDAC), its limit and what your headphones support. Windows asks for administrator permission to read it |
 | **Stereo modes and delay** | Mono, left, right or reversed stereo, and sound delay in 10 ms steps |
 | **Visualizations** | Spectrum, waveform, vectorscope and musical CQT |
+
+#### Sound output in the stats
+
+Open **Stats for Nerds** (`Ctrl+Shift+I`) and choose **Sound**, or click the status badge.
+
+| How the sound leaves | What RVL shows |
+| --- | --- |
+| **Shared with other apps** | The format Windows sends to the device, such as 2304 kbps for 48 kHz, 2 channels, 24-bit |
+| **WASAPI Exclusive** | The format RVL sends straight to the device |
+| **HDMI passthrough** | The format, such as Dolby TrueHD or DTS-HD, and its own bitrate |
+| **Bluetooth: SBC and AAC** | The bitrate Windows reported, and the codec's limit (SBC about 345 kbps, AAC about 320 kbps) |
+| **Bluetooth: aptX and aptX HD** | The codec's fixed bitrate (384 and 576 kbps at 48 kHz) |
+| **Bluetooth: LDAC** | The bitrate, up to 990 kbps. Windows has no LDAC of its own, so this needs an alternative Bluetooth driver |
+| **Bluetooth: LE Audio, aptX Adaptive, LHDC and others** | The codec only, because its bitrate is not available |
+
+To read the Bluetooth codec, choose **Audio → Detect Bluetooth Codec** or the button in the stats. Windows asks for administrator permission and playback pauses for a few seconds. RVL remembers the result for that device. Until then it says "not read yet" instead of guessing. If another app sits between RVL and your headphones, such as a virtual sound device, RVL sees that app instead.
 
 <div align="center">
 <img src="docs/images/equalizer.jpg" alt="RVL Effects window over a playing video, showing the 20-band equalizer" width="720">
@@ -261,7 +279,7 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 | **Extract Audio** | FLAC, WAV, MP3, AAC, Opus or the original sound |
 | **Record** | The whole screen, one window, part of the screen, or a webcam or capture card |
 | **Frame Compare** | Wipe, difference, heatmap and blink views, with PSNR and SSIM scores |
-| **Stats for Nerds** | Live video, sound, display and system details |
+| **Stats for Nerds** | Live video, sound, display and system details, with the real output bitrate |
 | **Media Information** | Everything about the open file |
 
 ### Made for Windows

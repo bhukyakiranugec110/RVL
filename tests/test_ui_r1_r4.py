@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from pathlib import Path
 import subprocess
 import time
@@ -21,6 +22,21 @@ from rvl.ui.stats_overlay import StatsOverlayWidget
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_MEDIA = ROOT / "test_media"
+
+
+@pytest.fixture(autouse=True)
+def _wired_sound_device(monkeypatch):
+    """The sound rows differ for Bluetooth; these tests must not depend on the headphones of this PC."""
+    import rvl.engine.mpv_controller as controller
+
+    real = controller.query_active_audio_endpoint_info
+
+    def wired(*args, **kwargs):
+        info = real(*args, **kwargs)
+        info.is_bluetooth = False
+        return info
+
+    monkeypatch.setattr(controller, "query_active_audio_endpoint_info", wired)
 
 
 def _pump(app: QApplication, secs: float = 0.05) -> None:

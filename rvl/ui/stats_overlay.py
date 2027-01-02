@@ -166,7 +166,13 @@ def _r_audio_rate(s: Snap) -> str:
 
 
 def _r_audio_out(s: Snap) -> str:
-    rate = str(s.get("device_bitrate_str") or "Unavailable")
+    if s.get("is_bluetooth"):
+        if not s.get("output_codec_known"):
+            return "Bluetooth, codec not read yet (see Sound)"
+        return _join(_txt(s, "output_codec"), _txt(s, "output_rate_str"), "Bluetooth")
+    real, rate = _txt(s, "output_rate_str"), str(s.get("device_bitrate_str") or "Unavailable")
+    if real and real != rate:
+        return _join(real, _txt(s, "output_codec").replace(" (not compressed)", ""))
     if rate == "Unavailable":
         return rate
     bits = int(_num(s, "device_bits_per_sample"))
@@ -375,6 +381,10 @@ _PAGES: list[tuple[str, list[tuple[str, list[Row]]]]] = [
                 [
                     ("audio_device", "Device", lambda s: _txt(s, "device_name")),
                     ("audio_mode", "Connection", lambda s: _join("Exclusive" if s.get("is_exclusive") else "Shared with other apps", "Bluetooth" if s.get("is_bluetooth") else "", f"{_num(s, 'period_ms'):.0f} ms steps" if _num(s, "period_ms") else "")),
+                    ("out_rate", "Output bitrate", lambda s: _join(_txt(s, "output_rate_str"), "over Bluetooth" if s.get("is_bluetooth") else "")),
+                    ("out_codec", "Output codec", lambda s: _txt(s, "output_codec")),
+                    ("out_limit", "Bluetooth limit", lambda s: _txt(s, "output_limit_str")),
+                    ("out_supports", "Device supports", lambda s: _txt(s, "output_supports")),
                     ("audio_mix", "Windows format", lambda s: _txt(s, "device_mix_str")),
                     ("volume", "Volume", lambda s: f"{_num(s, 'volume'):.0f}%" + (" (muted)" if s.get("muted") else "")),
                 ],
@@ -653,6 +663,7 @@ class StatsOverlayWidget(QWidget):
     """Movable panel over the video. Clicking it never takes the keyboard away from the player."""
 
     close_requested = Signal()
+    codec_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
@@ -741,6 +752,12 @@ class StatsOverlayWidget(QWidget):
         self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.setWidget(self.pages)
         col.addWidget(self.scroll, 1)
+        self.btn_codec = QPushButton("Detect Bluetooth codec")
+        self.btn_codec.setObjectName("StatsAction")
+        self.btn_codec.setToolTip("Ask Windows which codec and bitrate your Bluetooth device uses")
+        self.btn_codec.clicked.connect(self.codec_requested)
+        sound = self._pages[[name for name, _ in _PAGES].index("Sound")]
+        sound.box.insertWidget(1, self.btn_codec, 0, Qt.AlignmentFlag.AlignLeft)
         for w in (self, *self.findChildren(QPushButton)):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tab_buttons[0].setChecked(True)
@@ -818,6 +835,8 @@ class StatsOverlayWidget(QWidget):
             QLabel#StatsSection {{ font-weight: 600; }}
             QPushButton {{ background: transparent; border: none; border-radius: 8px; color: {_INK_2}; font-size: 12px; padding: 5px 11px; min-height: 0; }}
             QPushButton:hover {{ background: rgba(255,255,255,24); color: {_INK}; }}
+            QPushButton#StatsAction {{ background: rgba(255,255,255,26); color: {_INK}; }}
+            QPushButton#StatsAction:hover {{ background: rgba(255,255,255,44); }}
             QPushButton:checked {{ background: rgba(255,255,255,34); color: {_INK}; font-weight: 600; }}
             QScrollArea, QStackedWidget, QWidget#StatsBody {{ background: transparent; border: none; }}
             """
@@ -835,6 +854,13 @@ class StatsOverlayWidget(QWidget):
             self.lbl_verdict.setText(headline)
             self.lbl_advice.setText(advice)
             self.dot.setStyleSheet(f"background: {_LEVEL_COLORS[level]}; border-radius: 5px;")
+        show_codec = bool(snap.get("is_bluetooth"))
+        label = "Read the codec again" if snap.get("output_codec_known") else "Detect Bluetooth codec"
+        if self.btn_codec.text() != label:
+            self.btn_codec.setText(label)
+        if self.btn_codec.isHidden() == show_codec:
+            self.btn_codec.setVisible(show_codec)
+            self._reflow()
         changed = [page.refresh(snap) for page in self._pages]
         if changed[self.pages.currentIndex()]:
             self._reflow()

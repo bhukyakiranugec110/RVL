@@ -65,7 +65,7 @@ def win(tmp_path: Path):
 
 
 def test_version() -> None:
-    assert __version__ == "0.11.0"
+    assert __version__ == "0.11.1"
 
 
 @pytest.mark.parametrize("style", ["windows", "ios"])

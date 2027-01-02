@@ -618,15 +618,15 @@ def format_expanded_status_details(snapshot: dict[str, Any]) -> dict[str, str]:
     dev_mode = str(snapshot.get("device_mode") or "WASAPI Shared")
     mix_str = str(snapshot.get("device_mix_str") or "")
     is_bt = bool(snapshot.get("is_bluetooth", False))
-    bt_note = "  •  Bluetooth A2DP" if is_bt else ""
+    bt_note = "  •  before Bluetooth" if is_bt else ""
 
     if idle:
         hdr_short = str(snapshot.get("hdr_short") or "SDR")
         dev_metrics = "Level: Idle (0 kbps)"
         if mix_str:
             dev_metrics += f"\nDevice Mix: {mix_str}{bt_note}"
-        elif is_bt:
-            dev_metrics += "\nBluetooth A2DP"
+        if is_bt:
+            dev_metrics += f"\nBluetooth codec: {snapshot.get('output_codec') or 'Unknown'}"
         return {
             "video_line": f"No media loaded  •  HDR Mode: {hdr_short}",
             "video_metrics_line": "Output Bitrate: —",
@@ -684,8 +684,22 @@ def format_expanded_status_details(snapshot: dict[str, Any]) -> dict[str, str]:
     else:
         lvl_line = "Live Level: Idle (0 kbps)"
 
-    stream_line = f"Output Bitrate: {dev_br}  •  {dev_sr}{ch_fmt}"
-    lines = [lvl_line, stream_line]
+    if is_bt:
+        codec = str(snapshot.get("output_codec") or "Unknown")
+        lines = [
+            lvl_line,
+            f"Audio Output Bitrate: {snapshot.get('output_rate_str') or 'Unknown'}",
+            f"Bluetooth Codec: {codec}",
+            f"RVL to Windows: {dev_br}  •  {dev_sr}{ch_fmt}",
+        ]
+    else:
+        real = str(snapshot.get("output_rate_str") or dev_br)
+        if real == dev_br:
+            lines = [lvl_line, f"Audio Output Bitrate: {dev_br}  •  {dev_sr}{ch_fmt}"]
+        else:
+            lines = [lvl_line, f"Audio Output Bitrate: {real}", f"RVL to Windows: {dev_br}  •  {dev_sr}{ch_fmt}"]
+        if snapshot.get("output_codec") and output_active:
+            lines.append(f"Output Codec: {snapshot['output_codec']}")
     mix_sr = int(snapshot.get("device_mix_rate_hz") or 0)
     dev_sr_hz = int(snapshot.get("device_sample_rate_hz") or 0)
     mix_ch = int(snapshot.get("device_mix_channels") or 0)

@@ -77,6 +77,7 @@ from rvl.engine.content_classifier import ContentCategory, ContentClassification
 from rvl.engine.video_kind import VideoKind, detect_video_kind
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.audiophile import log_freqs, peq_response_db, set_audiophile_mode
+from rvl.engine.bluetooth_codec import CodecProbeWorker, CodecReading
 from rvl.engine.dac_probe import read_windows_volume_db
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import apply_quality_profile_to_config, eq_frequencies_for_mode
@@ -178,6 +179,16 @@ class _AudioAnalysisSignals(QObject):
 
     details_ready = Signal(int, str, object, str)  # gen_id, path, AudioDetails, cached_cover_path
     waveform_ready = Signal(int, str, list, list, float, object, object)  # gen, path, peaks, spec, dur, lufs, peak_db
+
+
+_WATCHED_EVENTS = FROST_EVENTS | {
+    QEvent.Type.Wheel,
+    QEvent.Type.Polish,
+    QEvent.Type.MouseButtonPress,
+    QEvent.Type.KeyPress,
+    QEvent.Type.KeyRelease,
+    QEvent.Type.ShortcutOverride,
+}
 
 
 class _AudioAnalysisWorker(QRunnable):
@@ -665,6 +676,8 @@ class MainWindow(QMainWindow):
         self.fs_controller.prewarm()
         self.stats_overlay = StatsOverlayWidget(self)
         self.stats_overlay.close_requested.connect(lambda: self.mpv.toggle_stats())
+        self.stats_overlay.codec_requested.connect(self.detect_bluetooth_codec)
+        self._codec_probe: CodecProbeWorker | None = None
         self.status_popup = StatusBadgeDetailPopup(self)
         self._status_popup_tick = 0
         self._status_popup_timer = QTimer(self)
@@ -992,6 +1005,7 @@ class MainWindow(QMainWindow):
         m_audio.addAction("Delay +10 ms (K)", lambda: self._adjust_audio_delay(0.01))
         self.act_bt_sync = m_audio.addAction("Bluetooth A/V Delay Offset (-220 ms)", self._sync_bluetooth_av_delay)
         self.act_bt_sync.setCheckable(True)
+        m_audio.addAction("Detect Bluetooth Codec...", self.detect_bluetooth_codec)
         m_audio.addAction("Increase Volume", lambda: self._adjust_volume(self.config.interface.volume_step))
         m_audio.addAction("Decrease Volume", lambda: self._adjust_volume(-self.config.interface.volume_step))
         m_audio.addAction("Mute", self.toggle_mute)
@@ -3410,6 +3424,8 @@ class MainWindow(QMainWindow):
         if self._is_closing or not self._ui_ready:
             return False
         et = event.type()
+        if et not in _WATCHED_EVENTS:  # every event of the app passes here: leave early for the many that don't matter
+            return False
         if et in FROST_EVENTS and watched.isWidgetType() and watched.isWindow():
             self.frost.schedule()
         if et == QEvent.Type.Wheel and isinstance(watched, QComboBox):
@@ -4707,6 +4723,7 @@ class MainWindow(QMainWindow):
             ("Action", "Toggle Audiophile Mode", "audiophile", None),
             ("Action", "Open Sound Path, Parametric EQ & DAC", "audiophile_page", None),
             ("Action", "Toggle Bit-Perfect Mode", "bit_perfect", None),
+            ("Action", "Detect Bluetooth Codec...", "bt_codec", None),
             ("Action", "Set Music Sleep Timer...", "sleep_timer", None),
             ("Action", "Open Media Library", "library", None),
             ("Action", "Open Preferences", "preferences", None),
@@ -4752,6 +4769,8 @@ class MainWindow(QMainWindow):
             self.toggle_music_mini_card()
         elif act_id == "bit_perfect":
             self._toggle_bit_perfect_audio()
+        elif act_id == "bt_codec":
+            self.detect_bluetooth_codec()
         elif act_id == "audiophile":
             self._toggle_audiophile_mode()
         elif act_id == "audiophile_page":
@@ -4835,6 +4854,79 @@ class MainWindow(QMainWindow):
         if self._effects_dialog is not None and self._effects_dialog.isVisible():
             self._effects_dialog.refresh_from_config()
         self.store.save(self.config)
+
+    def detect_bluetooth_codec(self) -> None:
+        """Find out which codec the Bluetooth device uses. Windows tells this only to an administrator, so ask first."""
+        if self._codec_probe is not None:
+            self.mpv.show_osd("Already reading the Bluetooth codec...")
+            return
+        ep = self.mpv.get_audio_endpoint_info()
+        if not ep.is_bluetooth:
+            QMessageBox.information(
+                self,
+                "Bluetooth codec",
+                f"RVL plays through {ep.friendly_name or 'a device'} now, which is not a Bluetooth device.\n\n"
+                "Connect your Bluetooth headphones or speaker, choose it under Audio > Audio Device, and try again.",
+            )
+            return
+        if self.mpv.bluetooth_codec_is_live():
+            self.mpv.show_osd(f"Bluetooth codec: {self.mpv.bluetooth_codec().codec}")
+            return
+        answer = QMessageBox.question(
+            self,
+            "Bluetooth codec",
+            f"Read the codec of {ep.friendly_name or 'your Bluetooth device'}?\n\n"
+            "Windows shares this only with an administrator, so it will ask for your permission. "
+            "RVL then records Windows' Bluetooth messages for about 16 seconds, never your sound. "
+            "Playback pauses for a few seconds.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        playing = not self._idle and not self._paused
+        worker = CodecProbeWorker(int(self.winId()), open_device=not playing)
+        worker.setAutoDelete(False)
+        self._codec_probe = worker
+        worker.signals.recording.connect(self._restart_sound_for_codec)
+        worker.signals.finished.connect(lambda reading, problem, dev=ep.device_id: self._on_codec_read(dev, reading, problem))
+        QThreadPool.globalInstance().start(worker)
+
+    def _restart_sound_for_codec(self) -> None:
+        """Windows names the codec when a Bluetooth stream ends and starts, so pause and continue."""
+        self.mpv.show_osd("Reading the Bluetooth codec, about 16 seconds...")
+        if self._idle or self._paused or self._is_closing:
+            return
+        media = self.playlist.current_item()
+        self.mpv.set_paused(True)
+
+        def go_on() -> None:
+            if not self._is_closing and not self._idle and self._paused and self.playlist.current_item() is media:
+                self.mpv.set_paused(False)
+
+        QTimer.singleShot(7000, self, go_on)
+
+    def _on_codec_read(self, device_id: str, reading: CodecReading, problem: str) -> None:
+        self._codec_probe = None
+        if self._is_closing:
+            return
+        if reading.codec:
+            self.config.interface.bluetooth_codecs[device_id] = reading.as_dict()
+            self.store.save(self.config)
+            text = f"Your device uses {reading.codec}" + (f" at {reading.kbps} kbps." if reading.kbps else ".")
+            unused = [c for c in reading.supported if c != reading.codec and c != "SBC"]
+            if unused:
+                text += f"\n\nIt also supports {' and '.join(unused) if len(unused) < 3 else ', '.join(unused)}, but Windows chose {reading.codec}."
+            QMessageBox.information(self, "Bluetooth codec", text + "\n\nYou can see this any time in Stats for Nerds, under Sound.")
+            return
+        if problem == "declined":
+            self.mpv.show_osd("Bluetooth codec not read: permission was not given")
+            return
+        QMessageBox.information(
+            self,
+            "Bluetooth codec",
+            "Windows did not report a codec this time.\n\n"
+            "Close other apps that play sound, start a song in RVL and try again. If that doesn't help, turn your headphones "
+            "off and on while RVL is reading.",
+        )
 
     def _set_stereo_mode(self, mode_id: str) -> None:
         self.config.audio.stereo_mode = mode_id
@@ -5683,6 +5775,8 @@ class MainWindow(QMainWindow):
             app.removeNativeEventFilter(self._native_filter)
             app.removeEventFilter(self)
         self.smtc.close()
+        if self._codec_probe is not None:
+            self._codec_probe.stopped = True
         self.mpv.shutdown()
         try:
             QThreadPool.globalInstance().waitForDone(400)

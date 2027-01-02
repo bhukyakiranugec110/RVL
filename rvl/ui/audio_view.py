@@ -449,7 +449,8 @@ class AudioOnlyView(QWidget):
         body.addWidget(self._build_sidebar(), 0)
         work = QVBoxLayout()
         work.setSpacing(SPACE_12)
-        work.addLayout(self._build_top_bar())
+        self._top_bar = self._build_top_bar()
+        work.addLayout(self._top_bar)
         self.center_stack = QStackedWidget()
         split_page = QWidget()
         split = QHBoxLayout(split_page)
@@ -935,14 +936,14 @@ class AudioOnlyView(QWidget):
 
         # Cover: as large as the height and width allow, with nothing overlapping
         hero_w = work_w - (panel_w + SPACE_12 if panel_on and not self._narrow else 0) - SPACE_16 * 2
-        hero_h = side_h - 36 - SPACE_12 - SPACE_12 * 2
+        hero_h = side_h - max(36, self._top_bar.sizeHint().height()) - SPACE_12 - SPACE_12 * 2  # Touch Mode makes buttons taller
         hero_w -= 2 * int(self.hero_seek._PAD)  # the seek bar's glow needs a little room at both ends
         col_w = max(200, min(hero_w, 560))
         text_w = col_w - 50
         self.title_lbl.set_max_lines(2 if hero_h > 330 else 1)
         title_h = self.title_lbl.height_for(text_w)
         artist_h = self.artist_lbl.sizeHint().height()
-        art = min(hero_h - title_h - artist_h - 2 - self.hero_seek.height() - 24 - SPACE_8 * 5 - 24, hero_w - 24, 420)
+        art = min(hero_h - title_h - artist_h - 2 - self.hero_seek.height() - max(24, self._times_holder.sizeHint().height()) - SPACE_8 * 5 - 24, hero_w - 24, 420)
         self.hero_cover.setVisible(art >= 96)
         if art >= 96:
             self.hero_cover.set_display_size(art)
