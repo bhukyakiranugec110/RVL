@@ -45,6 +45,16 @@ It is a full music player too.
 
 **Private by design.** No account, telemetry or ads. RVL goes online only for [features you choose to use](#privacy).
 
+## New in 0.11
+
+- **Video profiles.** RVL tells movies, TV series, anime and short videos apart and gives each its own picture. **None** switches every effect off.
+- **Player keys.** Click for the previous or next file or chapter, and hold to wind at 4×.
+- **Color palettes.** Five looks that change the whole app with one click.
+- **More frosted glass.** Drop-down lists and hints now match the rest of RVL.
+- **Fixed:** the picture could sit too high in full screen, and a sound profile chosen for one file was forgotten.
+
+All changes are in the [release notes](https://github.com/bhukyakiranugec110/RVL/releases/latest).
+
 ## How RVL compares
 
 ✅ built in · ➕ needs an add-on or extra setup · ❌ not available · – not found in its official documentation
@@ -105,45 +115,96 @@ Checked in January 2027 against each project's own documentation, release notes 
 
 ## Features
 
+Every feature by its name in RVL. New ones are marked **New**.
+
+[Picture profiles](#picture-profiles) · [Video and HDR](#video-and-hdr) · [Playback](#playback) · [Subtitles and AI](#subtitles-and-offline-ai) · [Audio](#audio) · [Audiophile Mode](#audiophile-mode-optional) · [Music](#music-and-lyrics) · [Library](#library-and-playlists) · [Tools](#tools) · [Windows](#made-for-windows)
+
+### Picture profiles
+
+**New: Automatic.** RVL works out what is playing and picks the matching profile. If it guesses wrong, set it under **Video → Video Profile → This Video Is**, and RVL remembers it for that file.
+
+| Profile | What it does |
+| --- | --- |
+| **None** (New) | Switches every video effect off |
+| **Movie** (New) | Warm and rich, with deeper contrast and brighter highlights |
+| **TV Series** (New) | A milder version of Movie |
+| **Anime** (New) | Vibrant colors, sharp lines and smooth skies |
+| **Short Video** (New) | Shown the way it was filmed |
+| **Original / Reference** | No color changes. Your other video effects stay on |
+
+More looks, all retuned in 0.11: **Cinema HDR Boost, Cinema Warm, Vivid / Punchy, Vivid HDR, Bright Room, Crisp Night, IPS Clarity Cinema, VA Deep Contrast, OLED Pure Cinema** and **Mini-LED Halo-Safe**. You can also save your own.
+
 ### Video and HDR
 
-- GPU rendering through libmpv and libplacebo, using Direct3D 11 with Vulkan as a fallback
-- HDR output when Windows HDR is on, and tone mapping for standard displays when it is off
-- 11 tone-mapping curves plus Auto, each with a plain-language description
-- Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels (estimated for screens not in RVL's panel list)
-- Upscaling and sharpening with FSR, NVIDIA Image Scaling, FSRCNNX, ArtCNN and Anime4K
-- Optional graphics-card upscaling: NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, plus RTX Video HDR. The RTX features are **experimental**: they are not yet tested on an RTX card
-- Keeps playback smooth on modest graphics cards: RVL switches to a lighter upscaler when the chosen one is too heavy, and tells you (can be turned off)
-- HDR grading for HDR videos, with six sliders and six presets
-- Video profiles for movies, TV series, anime and short videos, chosen automatically or by you. **None** turns every picture effect off
-- Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
-- SDR-to-HDR conversion when Windows HDR is on. On standard screens, HDR and SDR to HDR are two strengths of an HDR-style look made for the panel type (a look, not real HDR)
-- Dark-scene lift, highlight boost and contrast recovery for SDR and HDR videos. Black stays black and white stays white
-- Automatic black-bar detection, crop presets, zoom, rotation and deinterlacing
-- Optional refresh-rate matching and frame interpolation for smoother motion
-- Playback speed from 0.25× to 4× (up to 16× if enabled) with pitch correction
+| Feature | What it does |
+| --- | --- |
+| **HDR modes** | Auto, SDR, HDR and SDR to HDR. Real HDR needs an HDR screen with Windows HDR on; on other screens HDR and SDR to HDR are an HDR-style look |
+| **Tone mapping** | 11 curves plus Auto, each explained in plain language |
+| **Display detection** | Reads each monitor and tunes for 8 panel types: three kinds of IPS, VA, Mini-LED, OLED, WOLED and QD-OLED. Screens it doesn't know use estimates |
+| **AI upscaling** | FSRCNNX, ArtCNN and Anime4K (modes A, B and C), plus AMD FSR and NVIDIA Image Scaling |
+| **Graphics card upscaling** | NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, and RTX Video HDR. The RTX features are **experimental**: not yet tested on an RTX card |
+| **HDR grading** | Exposure, contrast, shadows, midtones, highlights and saturation for HDR videos, with six presets |
+| **Dark-Scene Lift, Highlight Boost, Contrast Recovery** | Bring out detail in SDR and HDR videos. Black stays black and white stays white |
+| **Color correction** | Brightness, contrast, saturation, gamma, temperature and more, plus `.cube` 3D LUTs |
+| **Clean-up** | Noise reduction in three strengths, debanding that keeps film grain, and deinterlacing |
+| **Smoother motion** | Frame interpolation and refresh-rate matching |
+| **Automatic black-bar removal** | Finds the bars and crops them |
+| **Crop and shape** | 21 crop presets from 2.76:1 to 9:16, your own ratios, zoom, rotate, flip, aspect ratio and 1:1 pixels |
+| **Quality profiles** | From battery saving to Ultra. RVL uses a lighter upscaler if the chosen one is too heavy, and tells you |
+| **Windows color profile** | Uses your screen's ICC profile |
+| **Theatre Mode** | Sets the picture, movie sound, subtitle brightness and full screen in one click |
+
+Rendering uses libmpv and libplacebo with Direct3D 11, and Vulkan as a fallback.
 
 <div align="center">
 <img src="docs/images/video-settings.jpg" alt="RVL Effects window over a playing video, showing HDR, tone mapping and HDR grading" width="720">
 </div>
 
+### Playback
+
+| Feature | What it does |
+| --- | --- |
+| **Player keys** (New) | Previous, back, forward and next. Click back or forward to change chapter, or hold to wind at 4×. See [Player keys](#keyboard-shortcuts) |
+| **Speed** | 0.25× to 4×, or up to 16× if you enable it, without changing the pitch |
+| **Resume** | Continue where you stopped, ask each time, or start from the beginning |
+| **Seek previews** | Thumbnails when you hover over the seek bar |
+| **Chapters and titles** | Marks on the seek bar and a chapter menu |
+| **Frame step, Jump to Time, A-B loop** | Find or repeat an exact moment |
+| **Snapshot** | Save the current frame as a picture |
+| **Per-file settings** | Remembers tracks, delays, zoom and speed for each file |
+| **Discs** | Blu-ray and DVD folders and ISO files: main titles, without disc menus |
+
 ### Subtitles and offline AI
 
-- Drag subtitles to move them and use `Ctrl` + mouse wheel to resize them, including Blu-ray image subtitles
-- Two subtitle tracks at once, with automatic text-encoding detection
-- Speech-to-text on your PC with Whisper models, including live captions during playback
-- Offline translation between 14 languages, including English, Hindi, Telugu and Tamil
-- Auto-sync that compares subtitles with the movie's audio and corrects timing and frame-rate drift
-- Shortcuts to seven online subtitle libraries, with safe `.zip` import
+| Feature | What it does |
+| --- | --- |
+| **Speech to subtitles** | Whisper models turn speech into subtitles on your PC |
+| **Live captions** | Captions appear while you watch |
+| **Offline translation** | 14 languages: English, Spanish, French, German, Italian, Portuguese, Russian, Arabic, Hindi, Telugu, Tamil, Chinese, Japanese and Korean |
+| **Auto-Sync** | Compares subtitles with the audio and fixes timing and frame-rate drift |
+| **Dual subtitles** | Two tracks at once |
+| **Move and resize** | Drag subtitles, or use `Ctrl` + mouse wheel. Works with Blu-ray image subtitles too |
+| **Styling with live preview** | Font, size, color, box, shadow and position |
+| **Subtitle editor** | Correct lines and export them as SRT or WebVTT |
+| **Online search** | Opens SubDL, Subsource, OpenSubtitles (.org and .com), YIFY Subtitles, Podnapisi or TVsubtitles, with safe `.zip` import |
+| **Encoding detection** | Reads older subtitle files with the right characters |
 
 ### Audio
 
-- 20-band or 10-band equalizer with 14 presets, custom profiles and AutoEq import
-- Virtual surround on headphones for 5.1/7.1 soundtracks (stereo music stays stereo), with support for your own `.sofa` files
-- Compressor, stereo widener, headphone crossfeed, bass and treble, virtual bass and dialogue boost
-- Separate sound profiles for headphones and speakers
-- WASAPI Exclusive mode, and HDMI passthrough for AC-3, E-AC-3, DTS, DTS-HD and TrueHD
-- Spectrum, waveform, vectorscope and CQT visualizations
+| Feature | What it does |
+| --- | --- |
+| **Equalizer** | 20 or 10 bands, with your own profiles and AutoEq import |
+| **Equalizer presets** | Flat, Reference, Clean Bass, Vocal & Acoustic Clarity, Warm, Immersive Detail, RVK Cinema, Bass Boost, Vocal, Rock, Pop, Jazz, Classical, Movie and Night mode |
+| **Smart Auto EQ** | Uses one sound for songs, one for movies and one for other videos |
+| **Virtual surround** | 5.1 and 7.1 movies on headphones, with support for your own `.sofa` files. Stereo music stays stereo |
+| **Dialogue Clarity and Night mode** | Clearer voices and softer loud scenes |
+| **Compressor, Stereo Widener, Crossfeed** | Shape loudness and width |
+| **Tone** | Bass, treble, virtual bass and left/right balance |
+| **Volume tools** | Normalizer for movies, fuller sound at low volume, and ReplayGain |
+| **Headphone and speaker profiles** | RVL can switch when you plug in headphones or connect Bluetooth |
+| **Output** | WASAPI Exclusive, and HDMI passthrough for AC-3, E-AC-3, DTS, DTS-HD and TrueHD |
+| **Stereo modes and delay** | Mono, left, right or reversed stereo, and sound delay in 10 ms steps |
+| **Visualizations** | Spectrum, waveform, vectorscope and musical CQT |
 
 <div align="center">
 <img src="docs/images/equalizer.jpg" alt="RVL Effects window over a playing video, showing the 20-band equalizer" width="720">
@@ -153,21 +214,26 @@ Checked in January 2027 against each project's own documentation, release notes 
 
 Off by default. It is made for lossless files and a wired DAC or headphones, and ordinary playback does not change unless you turn it on.
 
-- Plays music without RVL's loudness boost, limiter or effects, at each song's own sample rate where your device supports it
-- **Sound Path** shows every step from file to device, and says plainly whether playback is bit-perfect or why it is not
-- Parametric equalizer with a draggable curve, plus AutoEq import and export
-- ReplayGain, and DSD files converted to PCM or sent directly to a DAC that supports DoP
+| Feature | What it does |
+| --- | --- |
+| **Untouched playback** | No loudness boost, limiter or effects, at each song's own sample rate where your device supports it |
+| **Sound Path** | Shows every step from file to device, and says plainly whether playback is bit-perfect or why it is not |
+| **Parametric EQ** | A curve you can drag, plus AutoEq import and export |
+| **DSD** | Converted to PCM, or sent directly to a DAC that supports DoP |
 
 Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluetooth cannot be bit-perfect, because it compresses the sound again.
 
 ### Music and lyrics
 
-- A dedicated music player with album art or a spinning vinyl, and an Up Next queue you can drag to reorder
-- Browse your library by songs, albums, artists and favorites without leaving the player
-- A live graph of the equalizer curve you are listening to
-- Synced lyrics from `.lrc` files or the song itself: click a line to jump to it, or adjust the timing
-- Full-window Lyrics Focus mode and a duet layout
-- Compact mini player
+| Feature | What it does |
+| --- | --- |
+| **Music player** | Album art or a spinning vinyl, and an Up Next queue you can drag to reorder |
+| **Browse** | Songs, albums, artists and favorites without leaving the player |
+| **Live EQ graph** | Shows the equalizer curve you are hearing |
+| **Synced lyrics** | From `.lrc` files or the song itself. Click a line to jump to it, or adjust the timing |
+| **Lyrics Focus** | Large lyrics that fill the window, with a duet layout |
+| **Mini player** | A small card that can stay on top |
+| **Sleep timer** | Stops the music after 15 to 90 minutes |
 
 <div align="center">
 <img src="docs/images/music-player.png" alt="RVL music player with album art, synced lyrics and the live equalizer curve" width="720">
@@ -177,22 +243,42 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 <img src="docs/images/lyrics-focus.png" alt="RVL Lyrics Focus mode showing large synced lyrics beside the album art" width="720">
 </div>
 
-### Library and tools
+### Library and playlists
 
-- Media library with watched folders, search, favorites, history and Continue Watching
-- Multiple playlist tabs, A-B loop, sleep timer, and thumbnails when you hover over the seek bar
-- Trim, convert (with NVIDIA, Intel or AMD hardware encoding), extract audio and record the screen or webcam
-- Frame comparison with wipe, difference, heatmap and blink views, plus PSNR and SSIM
-- Stats for Nerds: live video, audio, display and system details
-- Blu-ray and DVD folders and ISO files (main titles, without disc menus)
+| Feature | What it does |
+| --- | --- |
+| **Media Library** | Watched folders, search, favorites, history and Continue Watching |
+| **Playlists** | Several tabs, drag to reorder, shuffle, repeat, and M3U loading and saving |
+| **Backup** | Export and import your settings, playlists and history |
+| **Private Mode** | Plays without remembering anything |
+
+### Tools
+
+| Feature | What it does |
+| --- | --- |
+| **Trim / Cut** | Save part of a video or song |
+| **Convert** | MP4 (H.264, H.265, AV1), MKV (H.265) and WebM (VP9), one file or a queue, with NVIDIA, Intel or AMD hardware encoding where your card supports it |
+| **Extract Audio** | FLAC, WAV, MP3, AAC, Opus or the original sound |
+| **Record** | The whole screen, one window, part of the screen, or a webcam or capture card |
+| **Frame Compare** | Wipe, difference, heatmap and blink views, with PSNR and SSIM scores |
+| **Stats for Nerds** | Live video, sound, display and system details |
+| **Media Information** | Everything about the open file |
 
 ### Made for Windows
 
-- Dark interface in two styles, with Frosted Glass, Acrylic or Mica. See [Make it yours](#make-it-yours)
-- Taskbar controls, Jump Lists and Windows media controls
-- Picture-in-Picture, multiple windows, Touch Mode and a command palette
-- Player keys that do two things: click back or forward for the previous or next chapter, or hold them to wind at 4×
-- Keyboard shortcuts and mouse actions you can change
+| Feature | What it does |
+| --- | --- |
+| **Color palettes** (New) | RVL Blue, Terracotta, Orange, Lime and Sunset. See [Make it yours](#make-it-yours) |
+| **Frosted lists and hints** (New) | Drop-down lists and hints are frosted glass, also over a video |
+| **Two styles** | Windows or iOS-inspired, with Frosted Glass, Acrylic or Mica |
+| **Defaults and setups** | One window for how RVL starts, plays and looks, plus your own saved setups |
+| **Quick Effects** | A small card with the everyday controls |
+| **Command palette** | Press `Ctrl+K` and type what you want |
+| **Picture-in-Picture and multiple windows** | Watch in a corner, or several videos at once |
+| **Touch Mode** | Bigger buttons, with swipe, tap and pinch |
+| **Minimal Interface** | Hides the menus and controls |
+| **Windows integration** | Taskbar controls, Jump Lists, media controls and default player setup |
+| **Your own keys** | Change any shortcut or mouse button, and export or import them |
 
 ## Make it yours
 
