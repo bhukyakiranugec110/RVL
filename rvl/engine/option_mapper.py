@@ -333,6 +333,13 @@ VALID_SCALERS: tuple[str, ...] = (
     "ewa_robidouxsharp",
 )
 
+HDR_MODE_LABELS: tuple[tuple[str, str], ...] = (
+    ("auto", "Auto (best for this screen)"),
+    ("tonemap", "SDR"),
+    ("passthrough", "HDR"),
+    ("sdr_to_hdr", "SDR to HDR"),
+)
+
 VALID_TONE_MAPPINGS: tuple[str, ...] = (
     "bt.2390",
     "spline",
@@ -535,54 +542,55 @@ def _sanitize_nits_option(raw: str, default: str = "auto") -> str:
     return str(int(round(val))) if abs(val - round(val)) < 1e-4 else f"{val:.1f}"
 
 
-def _cinema_shader_overrides(
-    cfg: AppConfig,
-    display_caps: Any = None,
-) -> dict[str, float] | None:
-    """Return panel-calibrated cinema shader values when Display Tuning is 'cinema' on Original profile."""
+_PICTURE_RANGES: dict[str, tuple[float, float]] = {
+    "hdr_shadow_lift": (0.0, 2.0),
+    "hdr_bright_boost": (0.0, 2.0),
+    "local_contrast": (0.0, 1.0),
+    "exposure_boost": (-0.5, 0.8),
+    "filmic_contrast": (0.0, 1.0),
+    "vibrance": (-0.5, 1.0),
+    "adaptive_dr": (0.0, 1.0),
+    "sharpen": (0.0, 2.0),
+    "room_gamma": (0.0, 0.2),  # not a slider: films look right a little darker in a dark room
+}
+_PICTURE_SETTINGS = {"local_contrast": "hdr_contrast_recovery"}
+# How strong the HDR look is on a screen that gets no HDR signal: {HDR video?: {mode: strength}}
+HDR_LOOK_STRENGTH: dict[bool, dict[str, float]] = {
+    False: {"passthrough": 0.5, "sdr_to_hdr": 1.0},
+    True: {"passthrough": 0.8, "sdr_to_hdr": 1.4},
+}
+
+
+def picture_look(cfg: AppConfig, is_hdr_content: bool = False, colorspace_hint: str = "no", display_caps: Any = None) -> dict[str, float]:
+    """What the picture shader should do: the user's sliders, plus the panel's tuning, the room and the HDR look."""
+    from rvl.engine.display_profiler import BRIGHT_ROOM_BOOST, PANEL_TUNING_PRESETS
+
     v = cfg.video
-    if v.profile in ("bit_perfect", "low_power"):
-        return None
-    if getattr(v, "display_tuning_mode", "accurate") != "cinema":
-        return None
-    if (v.color_profile_name or "Original / Reference") not in ("Original / Reference", "Default"):
-        return None
-    if display_caps is None:
-        return None
-    from rvl.engine.display_profiler import PANEL_TUNING_PRESETS
+    look = {k: float(getattr(v, _PICTURE_SETTINGS.get(k, k), 0.0)) for k in _PICTURE_RANGES}
+    if v.profile == "bit_perfect":
+        return dict.fromkeys(look, 0.0)
+    preset = PANEL_TUNING_PRESETS.get(str(getattr(display_caps, "panel_class", "")), PANEL_TUNING_PRESETS["ips_standard"])
+    extra: list[dict[str, float]] = []
+    if v.profile != "low_power":
+        tuning = str(getattr(v, "display_tuning_mode", "accurate")) if display_caps is not None else "off"
+        if tuning == "cinema":
+            extra.append(preset["cinema_shader"])
+        if tuning != "off" and v.viewing_room == "bright":
+            extra.append(BRIGHT_ROOM_BOOST)
+        elif tuning != "off" and v.viewing_room == "dark" and colorspace_hint == "no":
+            extra.append({"room_gamma": 0.07})
+        # Without an HDR signal, "HDR" and "SDR to HDR" are two strengths of a look made for this panel.
+        strength = HDR_LOOK_STRENGTH[bool(is_hdr_content)].get(v.hdr_mode, 0.0) if colorspace_hint == "no" else 0.0
+        if strength:
+            extra.append({k: x * strength for k, x in preset["hdr_look"].items()})
+    for add in extra:
+        for k, x in add.items():
+            look[k] += float(x)
+    return {k: max(lo, min(hi, look[k])) for k, (lo, hi) in _PICTURE_RANGES.items()}
 
-    p_cls = str(getattr(display_caps, "panel_class", "ips_standard"))
-    preset = PANEL_TUNING_PRESETS.get(p_cls)
-    if not preset:
-        return None
-    return dict(preset.get("cinema_shader") or {})
 
-
-def _should_enable_dr_shader(
-    cfg: AppConfig,
-    is_hdr_content: bool = False,
-    colorspace_hint: str = "no",
-    display_caps: Any = None,
-) -> bool:
-    """Determine if rvl_hdr_boost.glsl (unified SDR + HDR perceptual dynamic range shader) should load."""
-    v = cfg.video
-    if v.profile in ("bit_perfect", "low_power") or colorspace_hint == "yes":
-        return False
-    if _cinema_shader_overrides(cfg, display_caps):
-        return True
-    hdr_like = is_hdr_content or v.hdr_mode == "sdr_to_hdr"
-    hdr_active = hdr_like and (
-        abs(float(v.hdr_shadow_lift)) >= 0.005 or abs(float(v.hdr_bright_boost)) >= 0.005
-    )
-    sdr_dr_active = any(
-        (
-            abs(float(v.exposure_boost)) >= 0.005,
-            abs(float(v.filmic_contrast)) >= 0.005,
-            abs(float(v.vibrance)) >= 0.005,
-            abs(float(v.adaptive_dr)) >= 0.005,
-        )
-    )
-    return hdr_active or sdr_dr_active
+def _picture_shader_needed(look: dict[str, float]) -> bool:
+    return any(abs(x) >= 0.005 for k, x in look.items() if k != "sharpen")
 
 
 UPSCALER_SHADER_NAMES: frozenset[str] = frozenset(
@@ -730,8 +738,8 @@ def resolve_shader_paths(
     user_dir = Path(cfg.video.custom_shader_folder) if cfg.video.custom_shader_folder else None
     bypass_upscalers = driver_upscaled or should_bypass_upscaling_shaders(source_size, display_size)
     uhd_igpu_fast = bool(is_integrated_gpu) and is_4k_uhd_source(source_size)
-    cin_ov = _cinema_shader_overrides(cfg, display_caps)
-    eff_sharpen = float(cin_ov.get("sharpen", 0.0)) if (cin_ov and float(cfg.video.sharpen) < 0.005) else float(cfg.video.sharpen)
+    look = picture_look(cfg, is_hdr_content, colorspace_hint, display_caps)
+    eff_sharpen = look["sharpen"]
 
     # 0. HDR grade runs first, at the film's own resolution
     if hdr_grade_active(cfg, is_hdr_content) and shaders_dir is not None:
@@ -782,13 +790,8 @@ def resolve_shader_paths(
         if col_shader.is_file():
             resolved.append(str(col_shader))
 
-    # 5. Unified HDR Dark-Scene + SDR Dynamic Range Perceptual Curve (disabled during native HDR passthrough)
-    if _should_enable_dr_shader(
-        cfg,
-        is_hdr_content=is_hdr_content,
-        colorspace_hint=colorspace_hint,
-        display_caps=display_caps,
-    ) and shaders_dir is not None:
+    # 5. Picture shader (dark lift, highlights, contrast recovery, exposure, filmic curve, vibrance)
+    if _picture_shader_needed(look) and shaders_dir is not None:
         hdr_shader = shaders_dir / "rvl_hdr_boost.glsl"
         if hdr_shader.is_file():
             resolved.append(str(hdr_shader))
@@ -802,8 +805,11 @@ def build_shader_opts(
     colorspace_hint: str = "no",
     display_caps: Any = None,
     hdr_source: tuple[bool, float] = (False, 1000.0),
+    hdr_out_peak: float = 0.0,
 ) -> dict[str, str]:
-    """Build `glsl-shader-opts` parameter map for rvl_nlmeans, rvl_sharpen, rvl_color, and rvl_hdr_boost."""
+    """*hdr_out_peak* is the screen's brightest level in nits when it is sent real HDR, else 0.
+
+    Build `glsl-shader-opts` parameter map for rvl_nlmeans, rvl_sharpen, rvl_color, and rvl_hdr_boost."""
     if cfg.video.profile == "bit_perfect":
         return {}
     opts: dict[str, str] = {}
@@ -812,8 +818,8 @@ def build_shader_opts(
             opts[f"hg_{key}"] = f"{val:.3f}"
         opts["hg_hlg"] = "1" if hdr_source[0] else "0"
         opts["hg_peak"] = f"{max(100.0, min(10000.0, hdr_source[1])):.0f}"
-    cin_ov = _cinema_shader_overrides(cfg, display_caps)
-    eff_sharpen = float(cin_ov.get("sharpen", 0.0)) if (cin_ov and float(cfg.video.sharpen) < 0.005) else float(cfg.video.sharpen)
+    look = picture_look(cfg, is_hdr_content, colorspace_hint, display_caps)
+    eff_sharpen = look["sharpen"]
     if cfg.video.noise_reduction != "off" and cfg.video.noise_reduction_mode == "gpu_shader":
         strength = NR_SHADER_STRENGTHS.get(cfg.video.noise_reduction, 0.0)
         opts["nr_strength"] = f"{strength:.3f}"
@@ -828,33 +834,11 @@ def build_shader_opts(
         opts["gain_b"] = f"{max(0.2, min(2.0, v.gain_b)):.3f}"
         opts["shadows"] = f"{max(-1.0, min(1.0, v.shadows)):.3f}"
         opts["highlights"] = f"{max(-1.0, min(1.0, v.highlights)):.3f}"
-    if _should_enable_dr_shader(
-        cfg,
-        is_hdr_content=is_hdr_content,
-        colorspace_hint=colorspace_hint,
-        display_caps=display_caps,
-    ):
-        v = cfg.video
-        if cin_ov:
-            sh_lift = float(cin_ov.get("hdr_shadow_lift", 0.0)) if (is_hdr_content or v.hdr_mode == "sdr_to_hdr") else 0.0
-            br_boost = float(cin_ov.get("hdr_bright_boost", 0.0)) if (is_hdr_content or v.hdr_mode == "sdr_to_hdr") else 0.0
-            opts["hdr_shadow_lift"] = f"{max(0.0, min(2.0, sh_lift)):.3f}"
-            opts["hdr_bright_boost"] = f"{max(0.0, min(2.0, br_boost)):.3f}"
-            opts["exposure_boost"] = f"{max(-0.5, min(0.8, float(cin_ov.get('exposure_boost', 0.0)))):.3f}"
-            opts["filmic_contrast"] = f"{max(0.0, min(1.0, float(cin_ov.get('filmic_contrast', 0.0)))):.3f}"
-            opts["vibrance"] = f"{max(-0.5, min(1.0, float(cin_ov.get('vibrance', 0.0)))):.3f}"
-            opts["adaptive_dr"] = f"{max(0.0, min(1.0, float(cin_ov.get('adaptive_dr', 0.0)))):.3f}"
-        else:
-            if is_hdr_content or (v.hdr_mode == "sdr_to_hdr" and colorspace_hint == "no"):
-                opts["hdr_shadow_lift"] = f"{max(0.0, min(2.0, float(v.hdr_shadow_lift))):.3f}"
-                opts["hdr_bright_boost"] = f"{max(0.0, min(2.0, float(v.hdr_bright_boost))):.3f}"
-            else:
-                opts["hdr_shadow_lift"] = "0.000"
-                opts["hdr_bright_boost"] = "0.000"
-            opts["exposure_boost"] = f"{max(-0.5, min(0.8, float(v.exposure_boost))):.3f}"
-            opts["filmic_contrast"] = f"{max(0.0, min(1.0, float(v.filmic_contrast))):.3f}"
-            opts["vibrance"] = f"{max(-0.5, min(1.0, float(v.vibrance))):.3f}"
-            opts["adaptive_dr"] = f"{max(0.0, min(1.0, float(v.adaptive_dr))):.3f}"
+    if _picture_shader_needed(look):
+        opts.update({k: f"{x:.3f}" for k, x in look.items() if k != "sharpen"})
+    if _picture_shader_needed(look) or _has_color_correction(cfg):
+        opts["out_pq"] = "1" if hdr_out_peak > 0.0 else "0"
+        opts["out_peak"] = f"{max(100.0, min(10000.0, hdr_out_peak or 203.0)):.0f}"
     return opts
 
 
@@ -1527,17 +1511,15 @@ def build_mpv_options(
     is_sdr_to_hdr = v.hdr_mode == "sdr_to_hdr"
     # True PQ inverse tone-mapping only works when Windows HDR swapchain is active;
     # when Windows HDR is OFF, stay in SDR colorspace and apply simulated dynamic-range boost.
-    sdr_to_hdr_pq = is_sdr_to_hdr and bool(windows_hdr_enabled)
+    sdr_to_hdr_pq = is_sdr_to_hdr and bool(windows_hdr_enabled) and not is_hdr_content
     driver_scale = 0.0 if is_audio_only else plan_driver_upscale(cfg, driver_vendor, source_size, display_size)
     rtx_hdr = (not is_audio_only) and wants_rtx_video_hdr(
         cfg, "nvidia" if rtx_hdr_ok else "", bool(windows_hdr_enabled), is_hdr_content
     )
-    if sdr_to_hdr_pq or v.hdr_mode == "passthrough":
-        colorspace_hint = "yes"
-    elif v.hdr_mode == "tonemap" or (is_sdr_to_hdr and not windows_hdr_enabled):
-        colorspace_hint = "no"
-    else:
-        colorspace_hint = "yes" if windows_hdr_enabled else "no"
+    # An HDR signal is only sent when Windows HDR is on: without it Windows would flatten the picture itself.
+    colorspace_hint = "yes" if windows_hdr_enabled and v.hdr_mode != "tonemap" else "no"
+    hdr_out = colorspace_hint == "yes" and (is_hdr_content or sdr_to_hdr_pq)
+    tone_mapped = is_hdr_content and not hdr_out
 
     # Automatic copy-back hwdec if user chose CPU hqdn3d denoiser
     eff_hwdec = v.hwdec
@@ -1574,71 +1556,57 @@ def build_mpv_options(
         target_lut_file = t_lut
 
     eff_gpu_api = v.gpu_api if v.gpu_api in ("d3d11", "vulkan") else "d3d11"
-    eff_target_peak = _sanitize_nits_option(v.target_peak, "auto")
-    if use_display_tuning and eff_target_peak == "auto" and not sdr_to_hdr_pq:
-        eff_peak_val = int(getattr(display_caps, "effective_target_peak", 0) or 0)
-        if eff_peak_val >= 80:
-            eff_target_peak = str(eff_peak_val)
+    # Peak, contrast and gamma describe how HDR is fitted to the screen. SDR video already fits: applying them dims it.
+    eff_target_peak = _sanitize_nits_option(v.target_peak, "auto") if (is_hdr_content or sdr_to_hdr_pq) else "auto"
+    if hdr_out and is_hdr_content and eff_target_peak != "auto" and float(eff_target_peak) < 203.0:
+        eff_target_peak = "auto"  # the looks' SDR brightness targets would cut a real HDR screen down to that level
+    display_peak = int(getattr(display_caps, "effective_target_peak", 0) or 0)
+    if use_display_tuning and eff_target_peak == "auto" and is_hdr_content and display_peak >= 80:
+        eff_target_peak = str(display_peak)
     eff_ref_white = _sanitize_nits_option(v.hdr_reference_white, "auto")
     eff_target_contrast = "auto"
-    if use_display_tuning and display_caps is not None:
-        if colorspace_hint == "yes" and str(getattr(display_caps, "panel_class", "")) != "oled":
-            eff_target_contrast = "auto"
-        else:
-            eff_target_contrast = str(getattr(display_caps, "target_contrast_option", "auto") or "auto")
+    if use_display_tuning and is_hdr_content and not (colorspace_hint == "yes" and display_caps.panel_class != "oled"):
+        eff_target_contrast = str(getattr(display_caps, "target_contrast_option", "auto") or "auto")
     eff_peak_pct = float(panel_preset["hdr_peak_percentile"]) if panel_preset else 99.995
     eff_contrast_smooth = float(panel_preset["hdr_contrast_smoothness"]) if panel_preset else 3.5
     eff_tm = v.tone_mapping if v.tone_mapping in VALID_TONE_MAPPINGS else "bt.2390"
-    if panel_preset and eff_tm == "bt.2390" and dt_mode == "cinema":
+    if panel_preset and (eff_tm == "auto" or (eff_tm == "bt.2390" and dt_mode == "cinema")):
         eff_tm = str(panel_preset["tone_mapping"])
     eff_gamut = v.gamut_mapping_mode if v.gamut_mapping_mode in VALID_GAMUT_MODES else "auto"
     if panel_preset and eff_gamut == "auto":
         eff_gamut = str(panel_preset["gamut_mapping_mode"])
 
+    eff_compute_peak: Any = "no" if (is_bp or uhd_igpu_fast) else v.hdr_compute_peak
+    eff_contrast_recovery = 0.0
+    eff_target_trc = "auto"
+    eff_target_prim = "auto"
     if sdr_to_hdr_pq:
-        # In HDR10/PQ, <= 100 nits is SDR peak and disables inverse tone-mapping highlight expansion
-        if eff_target_peak == "auto":
-            eff_target_peak = "400"
-        else:
-            try:
-                if float(eff_target_peak) < 203.0:
-                    eff_target_peak = "400"
-            except ValueError:
-                eff_target_peak = "400"
-        eff_compute_peak: Any = False
-        eff_contrast_recovery = 0.0
+        # Normal white grows to what the screen can do, up to 600 nits: more would glare on a mostly white picture.
+        try:
+            wanted = float(eff_target_peak)
+        except ValueError:
+            wanted = 0.0
+        if wanted < 250.0:
+            reported = display_peak if getattr(display_caps, "hdr_enabled", False) else 0
+            eff_target_peak = str(max(400, min(600, reported)))
+        if eff_tm not in ("spline", "bt.2446a", "linear"):
+            # The other curves can only darken, so nothing would happen. This one grows highlights and leaves faces alone.
+            eff_tm = "bt.2446a"
+        eff_compute_peak = False
         eff_target_trc = "pq"
         eff_target_prim = "bt.2020"
-    elif is_sdr_to_hdr and not windows_hdr_enabled:
-        eff_compute_peak = "no"
-        eff_contrast_recovery = max(0.0, min(1.0, float(v.hdr_contrast_recovery)))
-        eff_target_trc = (
-            v.hdr_tone_trc
-            if v.hdr_tone_trc in ("auto", "gamma2.2", "gamma2.4", "srgb", "bt.1886")
-            else "gamma2.2"
-        )
-        eff_target_prim = "auto"
-    elif not is_bp and is_hdr_content and colorspace_hint == "no":
+    elif tone_mapped and not is_bp:
         eff_compute_peak = "no" if uhd_igpu_fast else ("yes" if v.hdr_compute_peak in ("auto", "yes") else "no")
         user_cr = max(0.0, min(1.0, float(v.hdr_contrast_recovery)))
-        if user_cr < 0.005 and panel_preset is not None:
-            eff_contrast_recovery = float(panel_preset["hdr_contrast_recovery"])
-        else:
-            eff_contrast_recovery = user_cr
+        eff_contrast_recovery = max(user_cr, float(panel_preset["hdr_contrast_recovery"])) if panel_preset else user_cr
         if v.hdr_tone_trc in ("gamma2.2", "gamma2.4", "srgb", "bt.1886"):
             eff_target_trc = v.hdr_tone_trc
         elif panel_preset is not None:
-            eff_target_trc = str(panel_preset[f"trc_{room}"])
-        else:
-            eff_target_trc = "auto"
-        eff_target_prim = "auto"
-    else:
-        eff_compute_peak = "no" if (is_bp or uhd_igpu_fast) else v.hdr_compute_peak
-        eff_contrast_recovery = (
-            0.0 if (is_bp or colorspace_hint == "yes") else max(0.0, min(1.0, float(v.hdr_contrast_recovery)))
-        )
-        eff_target_trc = "auto"
-        eff_target_prim = "auto"
+            eff_target_trc = "gamma2.2"  # how computer screens really behave
+        # A wide-colour panel that Windows does not manage shows HDR films in their own, wider colours.
+        wide = float(getattr(display_caps, "gamut_p3_pct", 0.0) or 0.0) >= 88.0 and not getattr(display_caps, "active_color_mode", 0)
+        if panel_preset is not None and wide and not v.icc_profile_auto and not v.icc_profile_path:
+            eff_target_prim = "display-p3"
 
     # Windows 11 ACM / WCG double-color-management guard: never stack icc-profile-auto with
     # target-colorspace-hint=yes when Windows is already managing WCG/HDR output.
@@ -1753,7 +1721,8 @@ def build_mpv_options(
         "target-trc": eff_target_trc,
         "video-output-levels": "auto" if is_bp else (v.color_range_mode if v.color_range_mode in ("auto", "limited", "full") else "auto"),
         "dither": eff_dither,
-        "dither-depth": "auto",
+        # With limited range, "auto" makes this version of the video engine draw a black picture.
+        "dither-depth": "8" if v.color_range_mode == "limited" and not is_bp else "auto",
         "hdr-reference-white": eff_ref_white,
         "icc-profile-auto": eff_icc_auto,
         "icc-profile": icc_file,
@@ -1770,6 +1739,7 @@ def build_mpv_options(
             colorspace_hint=colorspace_hint,
             display_caps=display_caps,
             hdr_source=hdr_source,
+            hdr_out_peak=(float(eff_target_peak) if eff_target_peak != "auto" else 1000.0) if hdr_out else 0.0,
         ),
         # Video enhancements
         "deband": eff_deband,
@@ -1800,6 +1770,7 @@ def build_mpv_options(
         "vf": build_video_filter_list(cfg, driver_scale, driver_vendor, rtx_hdr),
         # Snapshots
         "screenshot-format": v.snapshot_format or "png",
+        "screenshot-tag-colorspace": False,  # HDR-coded pictures look washed out in most viewers
         # Audio
         "ao": "wasapi",
         "audio-buffer": 0.35 if is_bluetooth_endpoint else 0.20,
@@ -1866,7 +1837,7 @@ def build_mpv_options(
     elif eff_gpu_api == "vulkan" and v.gpu_adapter:
         opts["vulkan-device"] = v.gpu_adapter
 
-    if is_sdr_to_hdr:
+    if sdr_to_hdr_pq:
         opts["target-colorspace-hint-mode"] = "target"
         opts["target-colorspace-hint-strict"] = False
         if eff_gpu_api == "d3d11":
@@ -1875,7 +1846,7 @@ def build_mpv_options(
     elif colorspace_hint == "yes":
         opts["target-colorspace-hint-mode"] = "source-dynamic"
         opts["target-colorspace-hint-strict"] = True
-        if v.hdr_mode == "passthrough" and eff_gpu_api == "d3d11":
+        if v.hdr_mode in ("passthrough", "sdr_to_hdr") and eff_gpu_api == "d3d11":
             opts["d3d11-output-csp"] = "pq"
             opts["d3d11-output-format"] = "rgb10_a2"
         elif eff_gpu_api == "d3d11":

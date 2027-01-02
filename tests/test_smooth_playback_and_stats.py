@@ -65,7 +65,8 @@ def test_effects_buttons_are_grey_until_they_can_do_something(app) -> None:
 
     ctrl = SimpleNamespace(
         driver_upscaler_name=lambda: "", driver_upscale_status=lambda: "", load_level=lambda: 0,
-        has_rtx=lambda: False, is_hdr_video=lambda: False,
+        has_rtx=lambda: False, is_hdr_video=lambda: False, is_video_loaded=lambda: False,
+        picture_mode_text=lambda: "", get_stats_snapshot=lambda: {},
         wid=0, query_hardware_brightness=lambda: (-1, ""),
         get_audio_endpoint_info=lambda: AudioEndpointInfo(
             device_id="test", friendly_name="Test", is_bluetooth=False, is_headphones=True,

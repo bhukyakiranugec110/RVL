@@ -989,7 +989,7 @@ class MainWindow(QMainWindow):
             m_deint.addAction(lbl, lambda checked=False, v=val: self._set_deinterlace(v))
         m_video.addSeparator()
         m_video.addAction("Take Snapshot", lambda: self.mpv.take_snapshot())
-        m_video.addAction("Cycle HDR / SDR / SDR-to-HDR Mode (Shift+H)", self._cycle_hdr_mode)
+        m_video.addAction("Switch SDR / HDR Look (Shift+H)", self._cycle_hdr_mode)
         m_video.addAction("Reset This File's Settings", self._reset_current_file_settings)
 
         # Subtitle
@@ -2207,6 +2207,8 @@ class MainWindow(QMainWindow):
     def _on_video_params_changed(self, vp: dict[str, Any]) -> None:
         self._current_vparams = vp
         self._check_hdr_banner()
+        if self._effects_dialog is not None and hasattr(self._effects_dialog, "sync_hdr_controls"):
+            self._effects_dialog.sync_hdr_controls()
         self._refresh_telemetry_ui()
 
     def _on_audio_params_changed(self, ap: dict[str, Any]) -> None:
@@ -2520,7 +2522,7 @@ class MainWindow(QMainWindow):
                     self._hdr_banner_timer.start(10000)
                 self._showing_hdr_popup = True
                 disp_txt = f"{dc.pnp_id} · {dc.peak_nits} nits / {dc.target_contrast_option}:1" if (dc and dc.pnp_id) else "SDR display"
-                msg = f"HDR video on SDR panel ({disp_txt}) — tone-mapped cleanly to SDR."
+                msg = f"HDR video on an SDR screen ({disp_txt}). Converted to fit your panel; Shift+H changes the look."
                 if self._is_ios_video_style():
                     self.hdr_banner.setVisible(False)
                     self.ios_toast.show_toast(msg, anchor_area=self._media_stack_global_rect(), auto_ms=5000)
@@ -2852,23 +2854,15 @@ class MainWindow(QMainWindow):
         self._refresh_telemetry_ui()
 
     def _cycle_hdr_mode(self) -> None:
-        snap = self.mpv.get_stats_snapshot()
-        is_hdr_content = bool(snap.get("is_hdr_content", False))
-        windows_hdr_enabled = bool(snap.get("windows_hdr_enabled", False))
+        """Switch between the looks that differ for the video on screen, so every press is visible."""
         cur = self.config.video.hdr_mode
-        if cur == "auto":
-            if not is_hdr_content:
-                nxt = "sdr_to_hdr"
-            elif is_hdr_content and windows_hdr_enabled:
-                nxt = "tonemap"
-            else:
-                nxt = "passthrough"
-        elif cur == "passthrough":
-            nxt = "tonemap"
-        elif cur == "tonemap":
-            nxt = "sdr_to_hdr"
+        snap = self.mpv.get_stats_snapshot()
+        if not snap.get("windows_hdr_enabled"):
+            nxt = {"passthrough": "sdr_to_hdr", "sdr_to_hdr": "tonemap"}.get(cur, "passthrough")
+        elif snap.get("is_hdr_content"):
+            nxt = "auto" if cur == "tonemap" else "tonemap"
         else:
-            nxt = "passthrough"
+            nxt = "auto" if cur == "sdr_to_hdr" else "sdr_to_hdr"
 
         self.config.video.hdr_mode = nxt
         self.mpv.apply_config(self.config)
@@ -2877,12 +2871,9 @@ class MainWindow(QMainWindow):
         self._refresh_telemetry_ui()
         if self._effects_dialog is not None and self._effects_dialog.isVisible():
             self._effects_dialog.refresh_from_config()
-        osd_labels = {
-            "passthrough": "HDR Mode: HDR (Passthrough)",
-            "tonemap": "HDR Mode: SDR (Tone-Mapped)",
-            "sdr_to_hdr": "HDR Mode: SDR to HDR (Forced HDR)",
-        }
-        self.mpv.show_osd(osd_labels.get(nxt, f"HDR Mode: {nxt}"))
+        label = {"passthrough": "HDR", "tonemap": "SDR", "sdr_to_hdr": "SDR to HDR"}.get(nxt)
+        label = label or ("HDR" if self.mpv.is_hdr_video() else "SDR")
+        self.mpv.show_osd(f"{label}\n{self.mpv.picture_mode_text()}")
 
     def _update_sleep_inhibit(self, playing: bool) -> None:
         if not self.config.interface.inhibit_sleep or not playing:
@@ -5386,7 +5377,8 @@ class MainWindow(QMainWindow):
             f"Windows HDR Status on current monitor: {status}\n"
             f"SDR White Level: {hdr.sdr_white_nits:.0f} nits\n\n"
             "• For native HDR10/HDR10+/HLG/Dolby Vision P5/P8 passthrough, turn ON 'Use HDR' in Windows Display Settings and keep HDR Mode on 'Auto'.\n"
-            "• When Windows HDR is OFF, RVL automatically tone-maps HDR to SDR using libplacebo (BT.2390 + contrast recovery).\n"
+            "• When Windows HDR is OFF, RVL converts HDR videos to fit your panel.\n"
+            "• Press Shift+H to switch between SDR, HDR and SDR to HDR. On a screen without HDR these are looks made for your panel, not real HDR.\n"
             "• Bit-Perfect WASAPI Exclusive mode bypasses the Windows Volume Mixer and all audio/video DSP.",
         )
 

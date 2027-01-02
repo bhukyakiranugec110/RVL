@@ -1,5 +1,5 @@
 // RVL Contrast-Adaptive Sharpen (AMD FidelityFX CAS-inspired, GPLv3)
-// Zero overshoot/ringing via strict 3x3 local bounds and grain-safe deadzone on LUMA plane.
+// Halos are kept in check by 3x3 local bounds, and fine grain is left alone. Works on the LUMA plane.
 
 //!PARAM sharpen_amount
 //!DESC Sharpen strength (0.0 = off, 2.0 = strong)
@@ -42,18 +42,17 @@ vec4 hook() {
         return center;
     }
 
-    // CAS adaptive lobe weight: gentler on already high-contrast edges (no white halos)
-    float s = clamp(sharpen_amount * 0.5, 0.0, 1.0);
-    float amp = clamp(min(mn, max(0.0, 2.0 - mx)) / max(mx, 1e-4), 0.0, 1.0);
-    amp = sqrt(amp);
-    float peak = -1.0 / mix(8.0, 5.0, s);
-    float w = amp * peak;
+    // Contrast-adaptive sharpening. The strength follows the slider from nothing at 0 to full at 1; 1 to 2 goes further.
+    float amp = sqrt(clamp(min(mn, max(0.0, 1.0 - mx)) / max(mx, 1e-4), 0.0, 1.0));
+    float w = -0.2 * amp * pow(clamp(sharpen_amount, 0.0, 1.0), 0.6);
 
     // Grain-safe deadzone so flat noise and subtle skin texture are not amplified
     float grain_guard = smoothstep(0.008, 0.055, span);
     w *= grain_guard;
 
     float out_luma = (b * w + d * w + f * w + h * w + e) / (1.0 + 4.0 * w);
-    center.x = clamp(out_luma, mn_cross, mx_cross);
+    float extra = max(sharpen_amount - 1.0, 0.0);
+    out_luma = e + (out_luma - e) * (1.0 + extra);
+    center.x = clamp(out_luma, mn_cross - 0.03 * extra, mx_cross + 0.03 * extra);
     return center;
 }

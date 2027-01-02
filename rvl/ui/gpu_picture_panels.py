@@ -106,6 +106,19 @@ class DriverUpscalePanel(_GpuPanel):
         )
 
 
+def sync_hdr_only_controls(ctrl: MpvController, config: AppConfig, hdr_only: list[QWidget], ref_white: QWidget) -> None:
+    """Grey out the settings that cannot change the video on screen, and say why."""
+    playing = ctrl.is_video_loaded()
+    hdr_video = ctrl.is_hdr_video()
+    signal = bool(ctrl.get_stats_snapshot().get("windows_hdr_enabled")) and config.video.hdr_mode != "tonemap"
+    usable = not playing or hdr_video or (signal and config.video.hdr_mode == "sdr_to_hdr")
+    for w in hdr_only:
+        w.setEnabled(usable)
+        w.setToolTip("" if usable else "This fits HDR video to your screen. The video playing now is SDR.")
+    ref_white.setEnabled(not playing or signal)
+    ref_white.setToolTip("" if not playing or signal else "This needs a screen with Windows HDR turned on.")
+
+
 class HdrGradePanel(_GpuPanel):
     """Exposure, contrast, shadows, midtones, highlights and saturation for HDR video."""
 

@@ -56,7 +56,7 @@ HOTKEY_DEFINITIONS: tuple[HotkeyDef, ...] = (
     HotkeyDef("cycle_deinterlace", "Cycle Deinterlace", "Video", "D"),
     HotkeyDef("snapshot", "Take Snapshot", "Video", "Shift+S"),
     HotkeyDef("always_on_top", "Always on Top", "Video", "T"),
-    HotkeyDef("cycle_hdr_mode", "Cycle HDR / SDR / SDR-to-HDR Mode", "Video", "Shift+H"),
+    HotkeyDef("cycle_hdr_mode", "Switch SDR / HDR Look", "Video", "Shift+H"),
     # Subtitles
     HotkeyDef("cycle_subtitle", "Cycle Subtitle Track", "Subtitles", "S"),
     HotkeyDef("cycle_secondary_sub", "Cycle Secondary Subtitle", "Subtitles", "Shift+V"),

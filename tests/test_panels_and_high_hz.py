@@ -82,7 +82,7 @@ def test_on_demand_panel_scan_caches_single_tiny_json(tmp_path: Path, monkeypatc
     assert cfg.video.display_panel_override == "miniled"
     assert cfg.video.display_peak_nits_override == 1250
     assert cfg.video.display_contrast_override == 8000
-    assert cfg.video.tone_mapping == "st2094-40"
+    assert cfg.video.tone_mapping == "bt.2390"
     assert cfg.video.per_monitor_display_overrides["BOE0BC4"]["panel_override"] == "miniled"
 
     assert clear_panel_cache(tmp_path) == 1

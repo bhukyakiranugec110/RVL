@@ -115,7 +115,8 @@ Checked in January 2027 against each project's own documentation, release notes 
 - Keeps playback smooth on modest graphics cards: RVL switches to a lighter upscaler when the chosen one is too heavy, and tells you (can be turned off)
 - HDR grading for HDR videos, with six sliders and six presets
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
-- SDR-to-HDR conversion when Windows HDR is on
+- SDR-to-HDR conversion when Windows HDR is on. On standard screens, HDR and SDR to HDR are two strengths of an HDR-style look made for the panel type (a look, not real HDR)
+- Dark-scene lift, highlight boost and contrast recovery for SDR and HDR videos. Black stays black and white stays white
 - Automatic black-bar detection, crop presets, zoom, rotation and deinterlacing
 - Optional refresh-rate matching and frame interpolation for smoother motion
 - Playback speed from 0.25× to 4× (up to 16× if enabled) with pitch correction

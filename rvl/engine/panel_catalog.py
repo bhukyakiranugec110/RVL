@@ -173,10 +173,8 @@ def _result_from_entry(
         p_cls = "ips_standard"
     preset = PANEL_TUNING_PRESETS[p_cls]
     room = room_lighting if room_lighting in ("dark", "normal", "bright") else "normal"
-    peak = int(entry.get("peak_nits") or preset["peak_normal"])
+    peak = int(entry.get("peak_nits") or preset["panel_nits"])
     target_peak = peak if bool(entry.get("hdr_capable")) and peak >= 400 else int(preset[f"peak_{room}"])
-    if p_cls == "ips_budget" and room != "bright":
-        target_peak = min(peak, target_peak)
     return PanelScanResult(
         ok=True,
         source=source,
@@ -191,7 +189,7 @@ def _result_from_entry(
         refresh_hz=float(refresh_hz or entry.get("refresh_hz") or 60.0),
         hdr_capable=bool(entry.get("hdr_capable", False)),
         tone_mapping=str(preset["tone_mapping"]),
-        target_trc=str(preset[f"trc_{room}"]),
+        target_trc="auto",
         target_peak=int(target_peak),
         notes=str(entry.get("notes") or ""),
         cache_path=cache_path,
@@ -300,15 +298,15 @@ def apply_panel_profile_to_config(cfg, res: PanelScanResult) -> None:
     """Apply resolved panel profile tuning & tone-map parameters directly onto cfg.video."""
     v = cfg.video
     v.display_panel_override = res.panel_class
-    v.display_peak_nits_override = int(res.peak_nits) if res.peak_nits >= 80 else 0
+    # Only an HDR screen's brightness matters to the picture; an SDR panel uses its class headroom.
+    v.display_peak_nits_override = int(res.peak_nits) if res.hdr_capable and res.peak_nits >= 400 else 0
     v.display_contrast_override = int(res.contrast_ratio) if (res.contrast_ratio == -1 or res.contrast_ratio >= 100) else 0
     v.display_tuning_mode = "cinema"
     v.tone_mapping = res.tone_mapping
     v.hdr_tone_trc = res.target_trc
-    v.target_peak = "auto" if res.hdr_capable and res.peak_nits >= 400 else str(int(res.target_peak))
+    v.target_peak = "auto"  # follows the panel, the room and Windows HDR
     preset = PANEL_TUNING_PRESETS.get(res.panel_class)
     if preset is not None:
-        v.hdr_contrast_recovery = float(preset["hdr_contrast_recovery"])
         v.gamut_mapping_mode = str(preset["gamut_mapping_mode"])
     if res.pnp_id:
         overrides = getattr(v, "per_monitor_display_overrides", None)

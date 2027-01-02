@@ -318,8 +318,12 @@ def test_r1_r3_r4_stats_for_nerds_hotkeys_hdr_cycle_and_badge_popup_live(tmp_pat
         win.mpv.frame_step = orig_fs  # type: ignore[method-assign]
         win.mpv.frame_back_step = orig_fb  # type: ignore[method-assign]
 
-        # 5. Shift+H cycles SDR -> SDR to HDR -> passthrough -> tonemap -> SDR to HDR
+        # 5. Shift+H on an SDR screen: every press is a visible step, HDR look -> SDR to HDR -> SDR
         assert win.config.video.hdr_mode == "auto"
+        QTest.keyClick(win.video_surface, Qt.Key.Key_H, Qt.KeyboardModifier.ShiftModifier)
+        app.processEvents()
+        assert win.config.video.hdr_mode == "passthrough"
+        assert "HDR look" in win.control_bar.status_badge.text()
         QTest.keyClick(win.video_surface, Qt.Key.Key_H, Qt.KeyboardModifier.ShiftModifier)
         app.processEvents()
         assert win.config.video.hdr_mode == "sdr_to_hdr"
@@ -331,10 +335,6 @@ def test_r1_r3_r4_stats_for_nerds_hotkeys_hdr_cycle_and_badge_popup_live(tmp_pat
         win._current_vparams = {"gamma": "pq", "primaries": "bt.2020"}
         win._check_hdr_banner()
         assert win.hdr_banner.isVisible() is False
-
-        QTest.keyClick(win.video_surface, Qt.Key.Key_H, Qt.KeyboardModifier.ShiftModifier)
-        app.processEvents()
-        assert win.config.video.hdr_mode == "passthrough"
 
         QTest.keyClick(win.video_surface, Qt.Key.Key_H, Qt.KeyboardModifier.ShiftModifier)
         app.processEvents()

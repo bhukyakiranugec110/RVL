@@ -383,15 +383,18 @@ def resolve_hdr_display_state(
         if isinstance(cfg, str)
         else str(getattr(getattr(cfg, "video", cfg), "hdr_mode", "auto") or "auto")
     )
+    if windows_hdr_enabled and hdr_mode != "tonemap":
+        if is_hdr_content:
+            return ("HDR", "HDR (Native Passthrough)")
+        if hdr_mode == "sdr_to_hdr":
+            return ("SDR to HDR", "SDR to HDR (Expanded to Real HDR)")
+        return ("SDR", "SDR")
+    # No HDR signal reaches the screen from here on, so the label must not claim real HDR.
     if hdr_mode == "sdr_to_hdr":
-        if windows_hdr_enabled:
-            return ("SDR to HDR", "SDR to HDR (PQ Inverse Tone-Map Active)")
-        return ("SDR to HDR", "SDR to HDR (Simulated Boost — Enable Windows HDR for PQ)")
-    if (hdr_mode == "passthrough" and is_hdr_content) or (
-        hdr_mode == "auto" and is_hdr_content and windows_hdr_enabled
-    ):
-        return ("HDR", "HDR (Native Passthrough)")
-    if is_hdr_content and (hdr_mode == "tonemap" or (hdr_mode == "auto" and not windows_hdr_enabled)):
+        return ("SDR to HDR", "SDR to HDR (HDR Look on an SDR Signal)")
+    if hdr_mode == "passthrough":
+        return ("HDR look", "HDR Look on an SDR Signal")
+    if is_hdr_content:
         return ("SDR", "SDR (HDR Tone-Mapped)")
     return ("SDR", "SDR")
 
@@ -602,7 +605,7 @@ def format_collapsed_status_badge(
     <Resolution> | <HDR or SDR or SDR to HDR> | <24-bit or 16-bit or selected audio track> | <sampling freq>.
     """
     res = (resolution_bucket or "No Media").replace("|", "/").strip()
-    hdr = hdr_short if hdr_short in ("HDR", "SDR", "SDR to HDR") else "SDR"
+    hdr = hdr_short if hdr_short in ("HDR", "HDR look", "SDR", "SDR to HDR") else "SDR"
     aud = (audio_badge or ("-" if is_idle else "No Audio")).replace("|", "/").strip()
     sr = format_sample_rate_khz(sample_rate_hz) if (has_audio and not is_idle) else "-"
     return f"{res} | {hdr} | {aud} | {sr}"

@@ -173,6 +173,8 @@ def test_lyrics_queue_eq_reachable_when_narrow(view: AudioOnlyView) -> None:
 
 
 def test_sleep_and_device_labels(view: AudioOnlyView) -> None:
+    view.setMinimumWidth(1280)  # labels turn into icons on narrow screens
+    QApplication.processEvents()
     view.set_sleep_remaining(29 * 60 + 5)
     assert view.btn_sleep.text() == "30 min"
     view.set_sleep_remaining(0)

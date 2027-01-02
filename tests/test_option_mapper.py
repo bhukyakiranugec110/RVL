@@ -28,7 +28,9 @@ def test_hdr_auto_mode_follows_windows_hdr_state() -> None:
 def test_hdr_force_modes() -> None:
     cfg = AppConfig()
     cfg.video.hdr_mode = "passthrough"
-    assert build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=False)["target-colorspace-hint"] == "yes"
+    assert build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=True)["target-colorspace-hint"] == "yes"
+    # With HDR off in Windows the screen cannot take an HDR signal, so none is sent.
+    assert build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=False)["target-colorspace-hint"] == "no"
 
     cfg.video.hdr_mode = "tonemap"
     assert build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=True)["target-colorspace-hint"] == "no"
@@ -171,7 +173,7 @@ def test_hdr_boost_sharpen_shader_and_hardware_options() -> None:
     # Boost presets supply their own target-peak explicitly
     apply_color_profile_to_config(cfg.video, "Bright Room")
     opts_bright = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=False, is_hdr_content=True)
-    assert opts_bright["target-peak"] == "100"
+    assert opts_bright["target-peak"] == "130"
 
     cfg.video.hdr_mode = "passthrough"
     opts_pt = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=True, is_hdr_content=True)
@@ -180,7 +182,9 @@ def test_hdr_boost_sharpen_shader_and_hardware_options() -> None:
     assert opts_pt["target-colorspace-hint-strict"] is True
     assert opts_pt["d3d11-output-csp"] == "pq"
     assert opts_pt["d3d11-output-format"] == "rgb10_a2"
-    assert not any(p.endswith("rvl_hdr_boost.glsl") for p in opts_pt["glsl-shaders"])
+    # The sliders work on real HDR too: the shader is told that the picture leaves as an HDR signal.
+    assert any(p.endswith("rvl_hdr_boost.glsl") for p in opts_pt["glsl-shaders"])
+    assert opts_pt["glsl-shader-opts"]["out_pq"] == "1"
 
 
 def test_stereo_modes_include_downmix_for_multichannel_and_mono() -> None:
@@ -384,6 +388,9 @@ def test_fullscreen_hud_and_effects_dialog_20band_ui() -> None:
     hud.close()
 
     stub_mpv = SimpleNamespace(
+        is_video_loaded=lambda: False,
+        picture_mode_text=lambda: "",
+        get_stats_snapshot=lambda: {},
         wid=0,
         query_hardware_brightness=lambda: (-1, ""),
         get_audio_endpoint_info=lambda: AudioEndpointInfo(
@@ -739,12 +746,13 @@ def test_m1_hdr_display_state_badge_formatting_and_flac_probe() -> None:
     cfg = AppConfig()
     cfg.video.hdr_mode = "sdr_to_hdr"
     assert resolve_hdr_display_state(cfg, False, False)[0] == "SDR to HDR"
-    assert resolve_hdr_display_state(cfg, True, True)[0] == "SDR to HDR"
+    assert resolve_hdr_display_state(cfg, True, True) == ("HDR", "HDR (Native Passthrough)")  # already HDR
 
     # passthrough requires is_hdr_content=True to report "HDR"
     cfg.video.hdr_mode = "passthrough"
     assert resolve_hdr_display_state(cfg, False, True) == ("SDR", "SDR")
-    assert resolve_hdr_display_state(cfg, True, False)[0] == "HDR"
+    assert resolve_hdr_display_state(cfg, True, True)[0] == "HDR"
+    assert resolve_hdr_display_state(cfg, True, False)[0] == "HDR look"  # no HDR signal, so no HDR claim
 
     cfg.video.hdr_mode = "auto"
     assert resolve_hdr_display_state(cfg, True, True)[0] == "HDR"

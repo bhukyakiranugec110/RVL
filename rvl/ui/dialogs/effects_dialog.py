@@ -58,6 +58,7 @@ from rvl.engine.option_mapper import (
     BUILTIN_EQ_PRESETS_20,
     EQ_BAND_FREQUENCIES,
     EQ_BAND_FREQUENCIES_20,
+    HDR_MODE_LABELS,
     VALID_GAMUT_MODES,
     VALID_SCALERS,
     TONE_MAPPING_LABELS,
@@ -74,7 +75,7 @@ from rvl.engine.display_profiler import PANEL_CLASS_LABELS
 from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.audiophile_page import AudiophilePage
-from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel
+from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
 from rvl.ui.icons import parse_ui_color
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
@@ -428,7 +429,7 @@ class EffectsDialog(QDialog):
         for pk_id, pk_lbl in PANEL_CLASS_LABELS.items():
             self.cmb_display_panel.addItem(pk_lbl, pk_id)
         self.cmb_viewing_room = QComboBox()
-        self.cmb_viewing_room.addItem("Dark Room (203 nits ref)", "dark")
+        self.cmb_viewing_room.addItem("Dark Room", "dark")
         self.cmb_viewing_room.addItem("Normal Room", "normal")
         self.cmb_viewing_room.addItem("Bright Room", "bright")
         self.spn_display_peak = QSpinBox()
@@ -498,10 +499,8 @@ class EffectsDialog(QDialog):
         hg.setHorizontalSpacing(10)
         hg.setVerticalSpacing(6)
         self.cmb_hdr_mode = QComboBox()
-        self.cmb_hdr_mode.addItem("Auto (Passthrough if Windows HDR ON, else Tone-Map)", "auto")
-        self.cmb_hdr_mode.addItem("Force HDR Passthrough", "passthrough")
-        self.cmb_hdr_mode.addItem("Force Tone-Map to SDR", "tonemap")
-        self.cmb_hdr_mode.addItem("SDR to HDR (Forced HDR)", "sdr_to_hdr")
+        for mode_id, mode_lbl in HDR_MODE_LABELS:
+            self.cmb_hdr_mode.addItem(mode_lbl, mode_id)
         self.cmb_tonemap = QComboBox()
         self.cmb_tonemap.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_tonemap.setMinimumContentsLength(12)
@@ -556,10 +555,17 @@ class EffectsDialog(QDialog):
         hg.addWidget(_labeled_cell("Tone-Map Output Gamma", self.cmb_hdr_trc), 2, 0)
         hg.addWidget(_labeled_cell("Color Output Range", self.cmb_color_range), 2, 1)
         hg.addWidget(_labeled_cell("Gradient Dithering", self.cmb_dither), 2, 2)
-        hg.addWidget(_slider_cell("HDR Contrast Recovery", self.sld_hdr_contrast, self.lbl_hdr_contrast), 3, 0)
-        hg.addWidget(_slider_cell("HDR Dark-Scene Lift", self.sld_hdr_shadow, self.lbl_hdr_shadow), 3, 1)
-        hg.addWidget(_slider_cell("HDR Highlight Boost", self.sld_hdr_bright, self.lbl_hdr_bright), 3, 2)
-        hg.addWidget(self.chk_icc_auto, 4, 0, 1, 3)
+        hg.addWidget(_slider_cell("Contrast Recovery", self.sld_hdr_contrast, self.lbl_hdr_contrast), 3, 0)
+        hg.addWidget(_slider_cell("Dark-Scene Lift", self.sld_hdr_shadow, self.lbl_hdr_shadow), 3, 1)
+        hg.addWidget(_slider_cell("Highlight Boost", self.sld_hdr_bright, self.lbl_hdr_bright), 3, 2)
+        self.sld_hdr_contrast.setToolTip("Brings out texture and detail that looks flat. Works on every video.")
+        self.sld_hdr_shadow.setToolTip("Shows more in dark scenes. Black stays black. Works on every video.")
+        self.sld_hdr_bright.setToolTip("Makes bright parts shine more without bleaching them. Works on every video.")
+        self.lbl_picture_mode = QLabel("")
+        self.lbl_picture_mode.setWordWrap(True)
+        self.lbl_picture_mode.setStyleSheet("font-size: 11px; color: #7DD3FC; background: transparent;")
+        hg.addWidget(self.lbl_picture_mode, 4, 0, 1, 3)
+        hg.addWidget(self.chk_icc_auto, 5, 0, 1, 3)
         for col in range(3):
             hg.setColumnStretch(col, 1)
         layout.addWidget(hdr_box)
@@ -1828,7 +1834,13 @@ class EffectsDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, entry)
             self.active_shaders_list.addItem(item)
 
+    def sync_hdr_controls(self) -> None:
+        self.lbl_picture_mode.setText(self.mpv_ctrl.picture_mode_text())
+        hdr_only = [self.cmb_tonemap, self.cmb_peak, self.cmb_gamut, self.cmb_target_peak, self.cmb_hdr_trc, self.hdr_grade_panel]
+        sync_hdr_only_controls(self.mpv_ctrl, self.config, hdr_only, self.cmb_ref_white)
+
     def _update_hdr_status_banner(self) -> None:
+        self.sync_hdr_controls()
         hdr = query_windows_hdr_info(int(self.mpv_ctrl.wid))
         dc = self.mpv_ctrl.get_display_capabilities() if hasattr(self.mpv_ctrl, "get_display_capabilities") else None
         hdr_cap = bool(dc.hdr_capable) if dc is not None else bool(hdr.supported)
@@ -1836,22 +1848,21 @@ class EffectsDialog(QDialog):
         if v.hdr_mode == "sdr_to_hdr":
             if hdr.enabled:
                 peak_txt = (v.target_peak or "auto").strip().lower()
-                extra = " (Target Peak auto-raised to 400 nits for PQ expansion)" if (
-                    peak_txt == "auto" or (peak_txt.replace(".", "", 1).isdigit() and float(peak_txt) < 203.0)
-                ) else ""
+                own = peak_txt.replace(".", "", 1).isdigit() and float(peak_txt) >= 250.0
+                extra = f", up to {float(peak_txt):.0f} nits" if own else ", up to 400-600 nits depending on your screen"
                 self.hdr_status_lbl.setObjectName("BannerInfo")
                 self.hdr_status_lbl.setText(
-                    f"SDR to HDR active (PQ BT.2020 inverse tone-map on {hdr.sdr_white_nits:.0f} nits HDR display){extra}."
+                    f"SDR to HDR is on: highlights are expanded to real HDR{extra}."
                 )
             elif hdr_cap:
                 self.hdr_status_lbl.setObjectName("BannerWarn")
                 self.hdr_status_lbl.setText(
-                    "SDR to HDR needs Windows 'Use HDR' ON for real HDR10 output. Currently using simulated SDR dynamic-range boost."
+                    "SDR to HDR: turn on 'Use HDR' in Windows for real HDR. Until then RVL uses an HDR look made for your panel."
                 )
             else:
                 self.hdr_status_lbl.setObjectName("BannerInfo")
                 self.hdr_status_lbl.setText(
-                    "SDR-only display detected — simulated dynamic-range boost is active (native PQ HDR requires an HDR monitor)."
+                    "SDR to HDR: this screen cannot show real HDR, so RVL uses an HDR look made for your panel."
                 )
         elif hdr.enabled:
             self.hdr_status_lbl.setObjectName("BannerInfo")

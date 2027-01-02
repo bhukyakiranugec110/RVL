@@ -530,6 +530,10 @@ class MpvController(QObject):
             hdr_now = self._is_hdr_video_params(vp)
             vw = int(vp.get("w") or 0)
             vh = int(vp.get("h") or 0)
+            if vw <= 0 or vh <= 0:
+                # mpv empties this for a moment when the picture restarts. Treating that as "SDR video" made HDR flash dark.
+                self.video_params_changed.emit(vp)
+                return
             try:
                 vpar = float(vp.get("par") or 1.0)
             except (TypeError, ValueError):
@@ -1862,12 +1866,43 @@ class MpvController(QObject):
             self.error_occurred.emit(f"Failed to load subtitle: {exc}")
             return False
 
+    def is_video_loaded(self) -> bool:
+        return not self._is_audio_only and self._video_width > 0
+
+    def picture_mode_text(self) -> str:
+        """Say in plain words what the HDR mode is doing to the video on screen."""
+        mode = self.config.video.hdr_mode
+        if self._is_audio_only or self._video_width <= 0:
+            return "Play a video to see what each mode does on this screen."
+        if self.config.video.profile == "bit_perfect":
+            return "Bit-Perfect is on, so the picture is left untouched."
+        caps = self._cached_display_caps
+        signal = bool(self._cached_hdr_info.enabled) and mode != "tonemap"
+        why = "turn on HDR in Windows for real HDR" if getattr(caps, "hdr_capable", False) else "this screen cannot show real HDR"
+        if self._is_hdr_content:
+            if signal:
+                return f"HDR video, shown in real HDR (up to {int(getattr(caps, 'effective_target_peak', 0) or 1000)} nits)."
+            if mode in ("passthrough", "sdr_to_hdr"):
+                size = "a strong HDR look" if mode == "sdr_to_hdr" else "an HDR look"
+                return f"HDR video with {size} made for this panel ({why})."
+            return "HDR video, converted to SDR for this panel. HDR and SDR to HDR give a stronger look."
+        if mode == "sdr_to_hdr":
+            if signal:
+                return "SDR video, expanded to real HDR."
+            return f"SDR video with a full HDR look made for this panel ({why})."
+        if mode == "passthrough" and not signal:
+            return "SDR video with a light HDR look. SDR to HDR gives the full look."
+        if mode == "passthrough":
+            return "This video is SDR, so it is shown as it was made. Choose SDR to HDR to expand it."
+        return "SDR video, shown as it was made."
+
     def _clean_screenshot(self, *command: str) -> None:
-        """Save the picture without the frosting that lies behind RVL's menus and controls."""
+        """Save the picture without the frosting behind RVL's menus, and always in SDR so any viewer shows it right."""
         opts = self._last_applied_opts.get("glsl-shader-opts") or {}
         frosted = self._frost_on and isinstance(opts, dict) and opts.get("fg_count", "0") != "0"
+        frosted = frosted or (isinstance(opts, dict) and opts.get("out_pq") == "1")
         if frosted:
-            self.set_prop("glsl-shader-opts", {**opts, "fg_count": "0"})
+            self.set_prop("glsl-shader-opts", {**opts, "fg_count": "0", "out_pq": "0"})
         try:
             self.player.command(*command)
         finally:

@@ -60,7 +60,7 @@ from rvl.config.profiles import QUALITY_PROFILES, UPSCALE_PRESET_LABELS
 from rvl.config.settings import AppConfig, ConfigStore
 from rvl.engine.dll_loader import get_resource_path, is_portable_mode
 from rvl.engine.mpv_controller import MpvController
-from rvl.engine.option_mapper import TONE_MAPPING_LABELS, VALID_SCALERS, VALID_TONE_MAPPINGS, apply_quality_profile_to_config
+from rvl.engine.option_mapper import HDR_MODE_LABELS, TONE_MAPPING_LABELS, VALID_SCALERS, VALID_TONE_MAPPINGS, apply_quality_profile_to_config
 from rvl.engine.win32_display import enumerate_gpu_adapters, set_windows_gpu_preference
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.storage.database import RvlDatabase
@@ -436,10 +436,8 @@ class PreferencesDialog(QDialog):
         self._set_data(self.cmb_hwdec, v.hwdec)
 
         self.cmb_hdr = QComboBox()
-        self.cmb_hdr.addItem("Auto (Passthrough if Windows HDR is ON)", "auto")
-        self.cmb_hdr.addItem("Force HDR Passthrough", "passthrough")
-        self.cmb_hdr.addItem("Force Tone-Map to SDR", "tonemap")
-        self.cmb_hdr.addItem("SDR to HDR (Forced HDR)", "sdr_to_hdr")
+        for mode_id, mode_lbl in HDR_MODE_LABELS:
+            self.cmb_hdr.addItem(mode_lbl, mode_id)
         self._set_data(self.cmb_hdr, v.hdr_mode)
 
         self.cmb_tm = QComboBox()

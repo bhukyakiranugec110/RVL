@@ -63,162 +63,204 @@ PANEL_CLASS_SHORT: dict[str, str] = {
     "qd_oled": "QD-OLED",
 }
 
-# Research-backed libplacebo / mpv hardware parameters per panel technology.
-# `contrast`: static contrast ratio (-1 means infinite -> 'inf').
-# `peak_dark` / `peak_normal` / `peak_bright`: SDR tone-map target nits when EDID/HDR isn't driving native PQ.
+# How RVL tunes the picture for each kind of screen.
+# `contrast`: static contrast ratio (-1 = infinite). `panel_nits`: typical brightness when the screen does not report one.
+# `peak_*`: HDR video on an SDR signal. 203 makes normal white use the whole screen; every nit above it keeps
+#   room for highlights and dims the rest. So a dark room gets more highlight room, and a bright room gets none.
+# `cinema_shader`: gentle correction for what this panel is weak at. `hdr_look`: the HDR look on an SDR signal.
 PANEL_TUNING_PRESETS: dict[str, dict[str, Any]] = {
     "ips_budget": {
         "contrast": 800,
-        "peak_dark": 203,
-        "peak_normal": 250,
-        "peak_bright": 280,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "bt.2446a",
-        "hdr_peak_percentile": 99.8,
-        "hdr_contrast_recovery": 0.40,
-        "hdr_contrast_smoothness": 4.5,
-        "gamut_mapping_mode": "desaturate",
+        "panel_nits": 250,
+        "peak_dark": 240,
+        "peak_normal": 222,
+        "peak_bright": 203,
+        "tone_mapping": "bt.2390",
+        "hdr_peak_percentile": 99.9,
+        "hdr_contrast_recovery": 0.2,
+        "hdr_contrast_smoothness": 4.0,
+        "gamut_mapping_mode": "perceptual",
         "deband": (1, 40.0, 20.0, 5.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.25,
-            "hdr_bright_boost": 0.20,
+            "hdr_shadow_lift": 0.3,
+            "hdr_bright_boost": 0.3,
+            "local_contrast": 0.2,
             "exposure_boost": 0.05,
-            "filmic_contrast": 0.14,
-            "vibrance": 0.18,
-            "adaptive_dr": 0.18,
+            "filmic_contrast": 0.12,
+            "vibrance": 0.2,
+            "adaptive_dr": 0.12,
             "sharpen": 0.18,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.4,
+            "hdr_bright_boost": 0.9,
+            "local_contrast": 0.45,
+            "exposure_boost": 0.05,
+            "filmic_contrast": 0.28,
+            "vibrance": 0.34,
         },
     },
     "ips_standard": {
         "contrast": 1000,
-        "peak_dark": 203,
-        "peak_normal": 300,
-        "peak_bright": 350,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "spline",
-        "hdr_peak_percentile": 99.9,
-        "hdr_contrast_recovery": 0.30,
+        "panel_nits": 300,
+        "peak_dark": 250,
+        "peak_normal": 230,
+        "peak_bright": 203,
+        "tone_mapping": "bt.2390",
+        "hdr_peak_percentile": 99.95,
+        "hdr_contrast_recovery": 0.2,
         "hdr_contrast_smoothness": 4.0,
         "gamut_mapping_mode": "perceptual",
         "deband": (1, 38.0, 18.0, 6.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.22,
-            "hdr_bright_boost": 0.30,
+            "hdr_shadow_lift": 0.25,
+            "hdr_bright_boost": 0.3,
+            "local_contrast": 0.18,
             "exposure_boost": 0.04,
-            "filmic_contrast": 0.16,
-            "vibrance": 0.08,
-            "adaptive_dr": 0.16,
+            "filmic_contrast": 0.14,
+            "vibrance": 0.1,
+            "adaptive_dr": 0.12,
             "sharpen": 0.18,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.35,
+            "hdr_bright_boost": 0.85,
+            "local_contrast": 0.4,
+            "exposure_boost": 0.04,
+            "filmic_contrast": 0.3,
+            "vibrance": 0.22,
         },
     },
     "ips_p3": {
         "contrast": 1200,
-        "peak_dark": 203,
-        "peak_normal": 350,
-        "peak_bright": 450,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "spline",
-        "hdr_peak_percentile": 99.95,
-        "hdr_contrast_recovery": 0.25,
+        "panel_nits": 400,
+        "peak_dark": 260,
+        "peak_normal": 238,
+        "peak_bright": 203,
+        "tone_mapping": "bt.2390",
+        "hdr_peak_percentile": 99.98,
+        "hdr_contrast_recovery": 0.15,
         "hdr_contrast_smoothness": 3.5,
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 34.0, 16.0, 8.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.18,
+            "hdr_shadow_lift": 0.2,
             "hdr_bright_boost": 0.28,
+            "local_contrast": 0.16,
             "exposure_boost": 0.02,
             "filmic_contrast": 0.14,
             "vibrance": 0.04,
-            "adaptive_dr": 0.14,
+            "adaptive_dr": 0.12,
             "sharpen": 0.16,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.3,
+            "hdr_bright_boost": 0.85,
+            "local_contrast": 0.38,
+            "exposure_boost": 0.03,
+            "filmic_contrast": 0.32,
+            "vibrance": 0.1,
         },
     },
     "va": {
         "contrast": 3000,
-        "peak_dark": 203,
-        "peak_normal": 300,
-        "peak_bright": 380,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "spline",
-        "hdr_peak_percentile": 99.95,
-        "hdr_contrast_recovery": 0.18,
+        "panel_nits": 300,
+        "peak_dark": 270,
+        "peak_normal": 246,
+        "peak_bright": 203,
+        "tone_mapping": "bt.2390",
+        "hdr_peak_percentile": 99.98,
+        "hdr_contrast_recovery": 0.15,
         "hdr_contrast_smoothness": 3.5,
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 35.0, 18.0, 8.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.20,
-            "hdr_bright_boost": 0.25,
+            "hdr_shadow_lift": 0.35,
+            "hdr_bright_boost": 0.28,
+            "local_contrast": 0.14,
             "exposure_boost": 0.02,
-            "filmic_contrast": 0.10,
+            "filmic_contrast": 0.1,
             "vibrance": 0.06,
-            "adaptive_dr": 0.12,
-            "sharpen": 0.20,
+            "adaptive_dr": 0.1,
+            "sharpen": 0.2,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.5,
+            "hdr_bright_boost": 0.8,
+            "local_contrast": 0.35,
+            "exposure_boost": 0.03,
+            "filmic_contrast": 0.24,
+            "vibrance": 0.16,
         },
     },
     "miniled": {
         "contrast": 8000,
-        "peak_dark": 250,
-        "peak_normal": 600,
-        "peak_bright": 1000,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "st2094-40",
+        "panel_nits": 1000,
+        "peak_dark": 290,
+        "peak_normal": 262,
+        "peak_bright": 210,
+        "tone_mapping": "bt.2390",
         "hdr_peak_percentile": 99.995,
-        "hdr_contrast_recovery": 0.10,
+        "hdr_contrast_recovery": 0.1,
         "hdr_contrast_smoothness": 3.5,
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 32.0, 16.0, 8.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.08,
-            "hdr_bright_boost": 0.15,
+            "hdr_shadow_lift": 0.15,
+            "hdr_bright_boost": 0.25,
+            "local_contrast": 0.12,
             "exposure_boost": 0.0,
-            "filmic_contrast": 0.08,
+            "filmic_contrast": 0.1,
             "vibrance": 0.04,
-            "adaptive_dr": 0.10,
+            "adaptive_dr": 0.08,
             "sharpen": 0.14,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.25,
+            "hdr_bright_boost": 0.75,
+            "local_contrast": 0.32,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.28,
+            "vibrance": 0.1,
         },
     },
     "oled": {
-        "contrast": -1,  # inf
-        "peak_dark": 203,
-        "peak_normal": 250,
-        "peak_bright": 300,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "spline",
+        "contrast": -1,
+        "panel_nits": 400,
+        "peak_dark": 285,
+        "peak_normal": 258,
+        "peak_bright": 210,
+        "tone_mapping": "bt.2390",
         "hdr_peak_percentile": 99.995,
-        "hdr_contrast_recovery": 0.0,
+        "hdr_contrast_recovery": 0.05,
         "hdr_contrast_smoothness": 3.5,
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 30.0, 16.0, 12.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.0,
-            "hdr_bright_boost": 0.12,
+            "hdr_shadow_lift": 0.15,
+            "hdr_bright_boost": 0.22,
+            "local_contrast": 0.1,
             "exposure_boost": 0.0,
-            "filmic_contrast": 0.06,
+            "filmic_contrast": 0.08,
             "vibrance": 0.02,
-            "adaptive_dr": 0.08,
+            "adaptive_dr": 0.06,
             "sharpen": 0.12,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.25,
+            "hdr_bright_boost": 0.75,
+            "local_contrast": 0.3,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.26,
+            "vibrance": 0.06,
         },
     },
     "woled": {
         "contrast": -1,
-        "peak_dark": 203,
-        "peak_normal": 300,
-        "peak_bright": 450,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
+        "panel_nits": 450,
+        "peak_dark": 285,
+        "peak_normal": 258,
+        "peak_bright": 210,
         "tone_mapping": "bt.2390",
         "hdr_peak_percentile": 99.995,
         "hdr_contrast_recovery": 0.05,
@@ -226,40 +268,60 @@ PANEL_TUNING_PRESETS: dict[str, dict[str, Any]] = {
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 30.0, 16.0, 10.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.02,
-            "hdr_bright_boost": 0.14,
+            "hdr_shadow_lift": 0.18,
+            "hdr_bright_boost": 0.25,
+            "local_contrast": 0.1,
             "exposure_boost": 0.0,
-            "filmic_contrast": 0.06,
-            "vibrance": 0.04,
-            "adaptive_dr": 0.08,
+            "filmic_contrast": 0.08,
+            "vibrance": 0.05,
+            "adaptive_dr": 0.06,
             "sharpen": 0.12,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.28,
+            "hdr_bright_boost": 0.8,
+            "local_contrast": 0.3,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.26,
+            "vibrance": 0.12,
         },
     },
     "qd_oled": {
         "contrast": -1,
-        "peak_dark": 250,
-        "peak_normal": 400,
-        "peak_bright": 500,
-        "trc_dark": "bt.1886",
-        "trc_normal": "bt.1886",
-        "trc_bright": "gamma2.2",
-        "tone_mapping": "st2094-40",
+        "panel_nits": 450,
+        "peak_dark": 290,
+        "peak_normal": 262,
+        "peak_bright": 210,
+        "tone_mapping": "bt.2390",
         "hdr_peak_percentile": 99.995,
-        "hdr_contrast_recovery": 0.0,
+        "hdr_contrast_recovery": 0.05,
         "hdr_contrast_smoothness": 3.5,
         "gamut_mapping_mode": "perceptual",
         "deband": (2, 28.0, 14.0, 10.0),
         "cinema_shader": {
-            "hdr_shadow_lift": 0.0,
-            "hdr_bright_boost": 0.10,
+            "hdr_shadow_lift": 0.12,
+            "hdr_bright_boost": 0.2,
+            "local_contrast": 0.1,
             "exposure_boost": 0.0,
-            "filmic_contrast": 0.04,
+            "filmic_contrast": 0.06,
             "vibrance": 0.0,
-            "adaptive_dr": 0.06,
-            "sharpen": 0.10,
+            "adaptive_dr": 0.05,
+            "sharpen": 0.1,
+        },
+        "hdr_look": {
+            "hdr_shadow_lift": 0.22,
+            "hdr_bright_boost": 0.72,
+            "local_contrast": 0.28,
+            "exposure_boost": 0.0,
+            "filmic_contrast": 0.24,
+            "vibrance": 0.0,
         },
     },
 }
+
+# A bright room hides dark detail on any screen.
+BRIGHT_ROOM_BOOST: dict[str, float] = {"hdr_shadow_lift": 0.60, "exposure_boost": 0.12}
+SDR_PEAK_LIMIT = 320  # above this, HDR video on an SDR signal only gets darker
 
 _CACHE_LOCK = threading.Lock()
 _RAW_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -903,14 +965,14 @@ def query_display_capabilities(
     if sys.platform != "win32":
         p_cls = panel_override if panel_override in PANEL_TUNING_PRESETS else "ips_standard"
         preset = PANEL_TUNING_PRESETS[p_cls]
-        pk = int(peak_nits_override) if peak_nits_override >= 80 else int(preset[f"peak_{room}"])
+        pk = int(peak_nits_override) if peak_nits_override >= 80 else int(preset["panel_nits"])
         cr = int(contrast_override) if (contrast_override == -1 or contrast_override >= 100) else int(preset["contrast"])
         return DisplayCapabilities(
             panel_class=p_cls,
             peak_nits=pk,
             contrast_ratio=cr,
             room_lighting=room,
-            effective_target_peak=pk,
+            effective_target_peak=int(preset[f"peak_{room}"]),
             confidence="Default",
         )
 
@@ -998,14 +1060,14 @@ def query_display_capabilities(
         else:
             panel_class = "ips_standard"
         preset_auto = PANEL_TUNING_PRESETS[panel_class]
-        peak_nits = int(round(measured_max_nits)) if measured_max_nits >= 100.0 else int(preset_auto["peak_normal"])
+        peak_nits = int(round(measured_max_nits)) if measured_max_nits >= 100.0 else int(preset_auto["panel_nits"])
         contrast_ratio = int(preset_auto["contrast"])
 
     if panel_override in PANEL_TUNING_PRESETS:
         panel_class = panel_override
         confidence_parts = ["Manual"]
         if db_entry is None and measured_max_nits < 100.0:
-            peak_nits = int(PANEL_TUNING_PRESETS[panel_class]["peak_normal"])
+            peak_nits = int(PANEL_TUNING_PRESETS[panel_class]["panel_nits"])
             contrast_ratio = int(PANEL_TUNING_PRESETS[panel_class]["contrast"])
         elif contrast_override == 0:
             contrast_ratio = int(PANEL_TUNING_PRESETS[panel_class]["contrast"])
@@ -1019,15 +1081,13 @@ def query_display_capabilities(
         if "Manual" not in confidence_parts:
             confidence_parts.append("Manual")
 
-    # Effective SDR tone-map target peak adjusted for viewing room & physical panel ceiling
-    preset_eff = PANEL_TUNING_PRESETS[panel_class]
-    if peak_nits_override >= 80:
-        eff_peak = int(peak_nits_override)
-    elif hdr.active_color_mode == 2 or hdr.enabled:
+    # A real HDR signal is mapped to what the screen can reach; an SDR signal uses the panel's own headroom.
+    if hdr.active_color_mode == 2 or hdr.enabled:
         eff_peak = max(100, peak_nits)
+    elif peak_nits_override >= 80:
+        eff_peak = max(203, min(SDR_PEAK_LIMIT, int(peak_nits_override)))
     else:
-        base_room_peak = int(preset_eff[f"peak_{room}"])
-        eff_peak = min(peak_nits, base_room_peak) if (panel_class == "ips_budget" and room != "bright") else base_room_peak
+        eff_peak = int(PANEL_TUNING_PRESETS[panel_class][f"peak_{room}"])
 
     conf = "+".join(dict.fromkeys(confidence_parts)) if confidence_parts else "Estimated"
     return DisplayCapabilities(

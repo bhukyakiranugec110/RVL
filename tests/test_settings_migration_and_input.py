@@ -294,7 +294,7 @@ def test_output_profiles_and_video_dr_presets(tmp_path: Path) -> None:
     assert apply_color_profile_to_config(cfg.video, "Bright Room") is True
     assert cfg.video.exposure_boost == 0.18
     assert cfg.video.adaptive_dr == 0.32
-    assert cfg.video.target_peak == "100"
+    assert cfg.video.target_peak == "130"
     assert apply_color_profile_to_config(cfg.video, "Original / Reference") is True
     assert cfg.video.exposure_boost == 0.0 and cfg.video.filmic_contrast == 0.0
     assert cfg.video.target_peak == "auto" and cfg.video.hdr_tone_trc == "auto"

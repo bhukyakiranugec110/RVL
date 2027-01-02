@@ -27,7 +27,7 @@ from rvl.engine.display_profiler import PANEL_CLASS_LABELS
 from rvl.engine.win32_display import query_windows_hdr_info
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.dialogs.effects_dialog import EffectsDialog
-from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel
+from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
 from rvl.ui.icons import line_icon
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
 from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
@@ -447,9 +447,13 @@ class IosEffectsSheet(QDialog):
         hdr_top.addStretch(1)
         hl.addLayout(hdr_top)
 
-        self.seg_hdr = _SegmentedPillRow((("auto", "Auto"), ("tonemap", "Tone-map to SDR"), ("passthrough", "Passthrough"), ("sdr_to_hdr", "SDR to HDR")))
+        self.seg_hdr = _SegmentedPillRow((("auto", "Auto"), ("tonemap", "SDR"), ("passthrough", "HDR"), ("sdr_to_hdr", "SDR to HDR")))
         self.seg_hdr.changed.connect(lambda _v: self._apply_video())
         hl.addWidget(self.seg_hdr)
+        self.lbl_picture_mode = QLabel("")
+        self.lbl_picture_mode.setWordWrap(True)
+        self.lbl_picture_mode.setStyleSheet("color: #7DD3FC; font-size: 11px; font-weight: 600;")
+        hl.addWidget(self.lbl_picture_mode)
 
         # 4-column grid of the 8 dropdowns with labels above
         grid = QGridLayout()
@@ -487,9 +491,9 @@ class IosEffectsSheet(QDialog):
         hl.addLayout(grid)
 
         # 3 sliders showing numeric values
-        self.sld_contrast, self.lbl_contrast = self._make_val_slider("HDR contrast recovery", 0, 100, 55, hl)
-        self.sld_shadow, self.lbl_shadow = self._make_val_slider("HDR dark-scene lift", 0, 200, 75, hl)
-        self.sld_bright, self.lbl_bright = self._make_val_slider("HDR highlight boost", 0, 200, 75, hl)
+        self.sld_contrast, self.lbl_contrast = self._make_val_slider("Contrast recovery", 0, 100, 55, hl)
+        self.sld_shadow, self.lbl_shadow = self._make_val_slider("Dark-scene lift", 0, 200, 75, hl)
+        self.sld_bright, self.lbl_bright = self._make_val_slider("Highlight boost", 0, 200, 75, hl)
 
         # ICC iOS pill toggle
         self.tgl_icc = _IosToggleSwitch("Use Windows Display ICC Profile (icc-profile-auto)")
@@ -661,6 +665,11 @@ class IosEffectsSheet(QDialog):
         if expanded:
             self.nr_body.setVisible(True)
 
+    def sync_hdr_controls(self) -> None:
+        self.lbl_picture_mode.setText(self.mpv_ctrl.picture_mode_text())
+        hdr_only = [self.cmb_tonemap, self.cmb_peak, self.cmb_gamut, self.cmb_target_peak, self.cmb_trc, self.hdr_grade_panel]
+        sync_hdr_only_controls(self.mpv_ctrl, self.config, hdr_only, self.cmb_ref_white)
+
     def refresh_from_config(self, tab_index: int | None = None) -> None:
         self._loading = True
         try:
@@ -704,6 +713,7 @@ class IosEffectsSheet(QDialog):
             self.lbl_nr_chips.setText(f"NR: {v.noise_reduction.title()}  ·  Scale: {v.scale}")
             if self._backing_dlg is not None:
                 self._backing_dlg.refresh_from_config()
+            self.sync_hdr_controls()
             if tab_index is not None:
                 self._select_tab(tab_index)
         finally:
@@ -757,6 +767,7 @@ class IosEffectsSheet(QDialog):
         v.dscale = str(self.cmb_dscale.currentData() or "mitchell")
         self.lbl_nr_chips.setText(f"NR: {v.noise_reduction.title()}  ·  Scale: {v.scale}")
         self.mpv_ctrl.apply_config(self.config)
+        self.sync_hdr_controls()
         self.config_applied.emit()
 
     def _gpu_panel_changed(self) -> None:
@@ -766,10 +777,16 @@ class IosEffectsSheet(QDialog):
     def _begin_compare(self) -> None:
         v = self.config.video
         keys = (
+            "hdr_mode",
+            "display_tuning_mode",
             "hdr_contrast_recovery",
             "hdr_shadow_lift",
             "hdr_bright_boost",
             "hdr_grade",
+            "shadows",
+            "highlights",
+            "color_temp",
+            "color_tint",
             "exposure_boost",
             "filmic_contrast",
             "vibrance",
@@ -782,7 +799,7 @@ class IosEffectsSheet(QDialog):
         )
         self._saved_hdr_snapshot = {k: getattr(v, k) for k in keys}
         for k in keys:
-            setattr(v, k, False if k == "hdr_grade" else 0.0)
+            setattr(v, k, {"hdr_grade": False, "hdr_mode": "auto", "display_tuning_mode": "accurate"}.get(k, 0.0))
         self.mpv_ctrl.apply_config(self.config)
 
     def _end_compare(self) -> None:

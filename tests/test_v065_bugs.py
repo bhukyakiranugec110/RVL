@@ -53,6 +53,7 @@ def test_acrylic_default_across_all_layers(tmp_path: Path) -> None:
         pnp_id="", hdr_capable=False, summary_line=lambda: "SDR 60 Hz"
     )
     fake_mpv.query_hardware_brightness.return_value = (50, "wmi")
+    fake_mpv.picture_mode_text.return_value = ""
     fake_mpv.get_audio_endpoint_info.return_value = MagicMock(
         is_bluetooth=False,
         is_headphones=False,
