@@ -16,6 +16,7 @@ from rvl.config.hotkeys import (
     default_mouse_bindings,
     normalize_key_combo,
 )
+from rvl.config.video_looks import BUILTIN_VIDEO_COLOR_PROFILES, CONTENT_LOOKS, LOOK_SWITCHES, NEUTRAL_LOOK, NO_EFFECTS, OWN_LOOK, REFERENCE
 from rvl.engine.dll_loader import get_portable_data_dir, is_portable_mode
 
 CURRENT_SCHEMA_VERSION = 3
@@ -277,322 +278,6 @@ def save_current_to_output_profile(audio_cfg: "AudioConfig", profile_key: str | 
     }
 
 
-BUILTIN_VIDEO_COLOR_PROFILES: dict[str, dict[str, Any]] = {
-    "Default": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 0.0,
-        "saturation": 0.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.0,
-        "deband": False,
-        "hdr_contrast_recovery": 0.0,
-        "hdr_shadow_lift": 0.0,
-        "hdr_bright_boost": 0.0,
-        "hdr_tone_trc": "auto",
-        "target_peak": "auto",
-        "exposure_boost": 0.0,
-        "filmic_contrast": 0.0,
-        "vibrance": 0.0,
-        "adaptive_dr": 0.0,
-        "lut_path": "",
-    },
-    "Original / Reference": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 0.0,
-        "saturation": 0.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.0,
-        "deband": False,
-        "hdr_contrast_recovery": 0.0,
-        "hdr_shadow_lift": 0.0,
-        "hdr_bright_boost": 0.0,
-        "hdr_tone_trc": "auto",
-        "target_peak": "auto",
-        "exposure_boost": 0.0,
-        "filmic_contrast": 0.0,
-        "vibrance": 0.0,
-        "adaptive_dr": 0.0,
-        "lut_path": "",
-    },
-    "Cinema HDR Boost": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 1.0,
-        "saturation": 2.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.18,
-        "deband": True,
-        "hdr_contrast_recovery": 0.35,
-        "hdr_shadow_lift": 0.35,
-        "hdr_bright_boost": 0.40,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "160",
-        "exposure_boost": 0.04,
-        "filmic_contrast": 0.14,
-        "vibrance": 0.10,
-        "adaptive_dr": 0.16,
-        "lut_path": "",
-    },
-    "Vivid / Punchy": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 3.0,
-        "saturation": 4.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.28,
-        "deband": True,
-        "hdr_contrast_recovery": 0.40,
-        "hdr_shadow_lift": 0.30,
-        "hdr_bright_boost": 0.45,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "140",
-        "exposure_boost": 0.06,
-        "filmic_contrast": 0.22,
-        "vibrance": 0.24,
-        "adaptive_dr": 0.24,
-        "lut_path": "",
-    },
-    "Bright Room": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.06,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 2.0,
-        "saturation": 2.0,
-        "gamma": 3.0,
-        "hue": 0.0,
-        "sharpen": 0.22,
-        "deband": True,
-        "hdr_contrast_recovery": 0.45,
-        "hdr_shadow_lift": 0.65,
-        "hdr_bright_boost": 0.50,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "130",
-        "exposure_boost": 0.18,
-        "filmic_contrast": 0.18,
-        "vibrance": 0.12,
-        "adaptive_dr": 0.32,
-        "lut_path": "",
-    },
-    "Vivid HDR": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.04,
-        "brightness": 0.0,
-        "contrast": 3.0,
-        "saturation": 5.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.22,
-        "deband": True,
-        "hdr_contrast_recovery": 0.50,
-        "hdr_shadow_lift": 0.42,
-        "hdr_bright_boost": 0.60,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "140",
-        "exposure_boost": 0.06,
-        "filmic_contrast": 0.20,
-        "vibrance": 0.20,
-        "adaptive_dr": 0.26,
-        "lut_path": "",
-    },
-    "Cinema Warm": {
-        "color_temp": 0.08,
-        "color_tint": -0.01,
-        "gain_r": 1.02,
-        "gain_g": 1.0,
-        "gain_b": 0.97,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 2.0,
-        "saturation": 2.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.14,
-        "deband": True,
-        "hdr_contrast_recovery": 0.30,
-        "hdr_shadow_lift": 0.28,
-        "hdr_bright_boost": 0.30,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "auto",
-        "exposure_boost": 0.02,
-        "filmic_contrast": 0.16,
-        "vibrance": 0.08,
-        "adaptive_dr": 0.14,
-        "lut_path": "",
-    },
-    "Crisp Night": {
-        "color_temp": 0.03,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.04,
-        "highlights": -0.05,
-        "brightness": 0.0,
-        "contrast": 1.0,
-        "saturation": 1.0,
-        "gamma": 1.0,
-        "hue": 0.0,
-        "sharpen": 0.26,
-        "deband": True,
-        "hdr_contrast_recovery": 0.35,
-        "hdr_shadow_lift": 0.55,
-        "hdr_bright_boost": 0.20,
-        "hdr_tone_trc": "gamma2.4",
-        "target_peak": "180",
-        "exposure_boost": 0.08,
-        "filmic_contrast": 0.14,
-        "vibrance": 0.08,
-        "adaptive_dr": 0.24,
-        "lut_path": "",
-    },
-    "IPS Clarity Cinema": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 1.0,
-        "saturation": 1.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.18,
-        "deband": True,
-        "hdr_contrast_recovery": 0.40,
-        "hdr_shadow_lift": 0.25,
-        "hdr_bright_boost": 0.20,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "auto",
-        "exposure_boost": 0.05,
-        "filmic_contrast": 0.14,
-        "vibrance": 0.18,
-        "adaptive_dr": 0.18,
-        "lut_path": "",
-    },
-    "VA Deep Contrast": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 0.0,
-        "saturation": 1.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.20,
-        "deband": True,
-        "hdr_contrast_recovery": 0.18,
-        "hdr_shadow_lift": 0.20,
-        "hdr_bright_boost": 0.25,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "auto",
-        "exposure_boost": 0.02,
-        "filmic_contrast": 0.10,
-        "vibrance": 0.06,
-        "adaptive_dr": 0.12,
-        "lut_path": "",
-    },
-    "OLED Pure Cinema": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": 0.0,
-        "brightness": 0.0,
-        "contrast": 0.0,
-        "saturation": 0.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.12,
-        "deband": True,
-        "hdr_contrast_recovery": 0.0,
-        "hdr_shadow_lift": 0.0,
-        "hdr_bright_boost": 0.12,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "auto",
-        "exposure_boost": 0.0,
-        "filmic_contrast": 0.06,
-        "vibrance": 0.02,
-        "adaptive_dr": 0.08,
-        "lut_path": "",
-    },
-    "Mini-LED Halo-Safe": {
-        "color_temp": 0.0,
-        "color_tint": 0.0,
-        "gain_r": 1.0,
-        "gain_g": 1.0,
-        "gain_b": 1.0,
-        "shadows": 0.0,
-        "highlights": -0.02,
-        "brightness": 0.0,
-        "contrast": 0.0,
-        "saturation": 0.0,
-        "gamma": 0.0,
-        "hue": 0.0,
-        "sharpen": 0.14,
-        "deband": True,
-        "hdr_contrast_recovery": 0.10,
-        "hdr_shadow_lift": 0.08,
-        "hdr_bright_boost": 0.15,
-        "hdr_tone_trc": "gamma2.2",
-        "target_peak": "auto",
-        "exposure_boost": 0.0,
-        "filmic_contrast": 0.08,
-        "vibrance": 0.04,
-        "adaptive_dr": 0.10,
-        "lut_path": "",
-    },
-}
-
-
 HDR_GRADE_RANGES: dict[str, tuple[float, float]] = {
     "exposure": (-2.0, 2.0),
     "contrast": (-0.5, 0.5),
@@ -639,10 +324,78 @@ def apply_color_profile_to_config(video_cfg: "VideoConfig", profile_name: str) -
     prof = video_cfg.saved_looks.get(profile_name) or BUILTIN_VIDEO_COLOR_PROFILES.get(profile_name)
     if not isinstance(prof, dict):
         return False
-    video_cfg.hdr_grade = False  # a profile saved with HDR grading switches it back on below
+    _restore_switches(video_cfg)
+    if profile_name != NO_EFFECTS:
+        video_cfg.hdr_grade = False  # a profile saved with HDR grading switches it back on below
     _merge_dataclass(video_cfg, prof)
     video_cfg.color_profile_name = profile_name
+    if profile_name not in video_cfg.saved_looks:
+        for key, value in LOOK_SWITCHES.get(profile_name, {}).items():
+            before = getattr(video_cfg, key)
+            if before != value and _may_switch(video_cfg, key, value):
+                video_cfg.look_switched[key] = [before, value]
+                setattr(video_cfg, key, value)
     return True
+
+
+def _may_switch(v: "VideoConfig", key: str, value: Any) -> bool:
+    if key == "hdr_mode":
+        return v.hdr_mode != "tonemap"  # "SDR" adds nothing to the picture, so it stays as chosen
+    if key == "upscale_preset" and value != "off":
+        return v.profile in ("high_quality", "ultra") and v.upscale_preset not in ("off", "custom", "anime_b", "anime_c")
+    return True
+
+
+def _restore_switches(v: "VideoConfig") -> None:
+    """Put back what the last look had switched, except what was changed by hand since."""
+    for key, pair in v.look_switched.items():
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and getattr(v, key, None) == pair[1]:
+            setattr(v, key, pair[0])
+    v.look_switched = {}
+
+
+def pick_video_look(video_cfg: "VideoConfig", name: str) -> bool:
+    """A look chosen by hand: it stays, so the automatic choice is switched off."""
+    if not apply_color_profile_to_config(video_cfg, name):
+        return False
+    video_cfg.auto_look = False
+    return True
+
+
+def apply_content_look(video_cfg: "VideoConfig", kind: str) -> bool:
+    """Give a movie, a series, anime or a short video its look. Returns whether anything changed."""
+    name = CONTENT_LOOKS.get(kind, REFERENCE)
+    if video_cfg.color_profile_name == name and look_is_untouched(video_cfg):
+        return False
+    _restore_switches(video_cfg)
+    grade = video_cfg.hdr_grade
+    done = apply_color_profile_to_config(video_cfg, name)
+    video_cfg.hdr_grade = grade  # the HDR grade has its own switch
+    return done
+
+
+def look_is_untouched(video_cfg: "VideoConfig") -> bool:
+    """Whether the sliders still stand where the chosen look put them."""
+    name = video_cfg.color_profile_name
+    prof = video_cfg.saved_looks.get(name) or BUILTIN_VIDEO_COLOR_PROFILES.get(name)
+    if not isinstance(prof, dict):
+        return False
+    for key, neutral in NEUTRAL_LOOK.items():
+        if key == "deband" or key not in prof:  # the quality profiles set this one too
+            continue
+        now, then = getattr(video_cfg, key), prof[key]
+        if (abs(float(now) - float(then)) > 0.0051) if isinstance(neutral, float) else (str(now) != str(then)):
+            return False
+    if name == NO_EFFECTS and name not in video_cfg.saved_looks:
+        return all(getattr(video_cfg, k) == x or not _may_switch(video_cfg, k, x) for k, x in LOOK_SWITCHES[name].items())
+    return True
+
+
+def settle_video_look(video_cfg: "VideoConfig") -> None:
+    """Call after a change made by hand: a moved slider must stay, and the look's name must stay true."""
+    if video_cfg.color_profile_name != OWN_LOOK and not look_is_untouched(video_cfg):
+        video_cfg.color_profile_name = OWN_LOOK
+        video_cfg.auto_look = False
 
 
 def get_appdata_dir() -> Path:
@@ -669,6 +422,10 @@ def resolve_data_dir(config_base_dir: Path | None = None, configured_data_dir: s
     if configured_data_dir and configured_data_dir.strip():
         return Path(configured_data_dir.strip())
     return config_base_dir or get_appdata_dir()
+
+
+# Names of the colour palettes; the colours themselves are in rvl/ui/tokens.py (COLOR_PALETTES, same order).
+COLOR_PALETTE_IDS: tuple[str, ...] = ("rvl_blue", "terracotta", "orange", "lime", "sunset")
 
 
 @dataclass
@@ -711,7 +468,8 @@ class InterfaceConfig:
     reduce_transparency: bool = False
     force_transparency: bool = False  # keep glass while Windows 'Transparency effects' is off
     reduce_motion: bool = False
-    accent_color: str = ""  # "" = RVL's own blue | "windows" = follow Windows | "#RRGGBB"
+    color_palette: str = COLOR_PALETTE_IDS[0]
+    accent_color: str = ""  # "" = the palette's own colour | "windows" = follow Windows | "#RRGGBB"
     glass_solidity: int = 30  # 0 = clearest glass .. 100 = almost solid; 30 is the designed look
     ask_default_player: bool = False
     start_fullscreen: bool = True
@@ -798,6 +556,8 @@ class VideoConfig:
     saved_looks: dict[str, dict[str, Any]] = field(default_factory=dict)
     color_profile_name: str = "Original / Reference"
     default_color_profile: str = ""
+    auto_look: bool = True  # movies, series, anime and short videos each get their own look
+    look_switched: dict[str, list[Any]] = field(default_factory=dict)  # what the look switched: [before, now]
     brightness: float = 0.0
     contrast: float = 0.0
     saturation: float = 0.0
@@ -997,6 +757,11 @@ class AppConfig:
         cfg.ui_revision = int(migrated.get("ui_revision") or 5)
         _merge_dataclass(cfg.interface, migrated.get("interface"))
         _merge_dataclass(cfg.video, migrated.get("video"))
+        raw_video = migrated.get("video")
+        if isinstance(raw_video, dict) and raw_video and "auto_look" not in raw_video:
+            # Settings from before v0.11: whoever made or chose a look keeps exactly that one.
+            plain = cfg.video.color_profile_name in (REFERENCE, "Default") and look_is_untouched(cfg.video)
+            cfg.video.auto_look = plain and not cfg.video.default_color_profile
         _merge_dataclass(cfg.audio, migrated.get("audio"))
         _merge_dataclass(cfg.subtitles, migrated.get("subtitles"))
         _merge_dataclass(cfg.playlist, migrated.get("playlist"))
@@ -1068,6 +833,8 @@ class AppConfig:
         cfg.interface.start_fullscreen = bool(getattr(cfg.interface, "start_fullscreen", True))
         cfg.interface.auto_check_updates = bool(getattr(cfg.interface, "auto_check_updates", False))
         ic = cfg.interface
+        if ic.color_palette not in COLOR_PALETTE_IDS:
+            ic.color_palette = COLOR_PALETTE_IDS[0]
         if ic.accent_color != "windows" and not re.fullmatch(r"#[0-9A-Fa-f]{6}", ic.accent_color):
             ic.accent_color = ""
         ic.glass_solidity = max(0, min(100, int(ic.glass_solidity)))
@@ -1466,7 +1233,7 @@ class ConfigStore:
                 if cfg.audio.default_audio_profile and not keep_sound and not (cfg.audio.bit_perfect or cfg.video.profile == "bit_perfect"):
                     apply_audio_profile_to_config(cfg.audio, cfg.audio.default_audio_profile)
                 if cfg.video.default_color_profile and cfg.video.profile != "bit_perfect":
-                    apply_color_profile_to_config(cfg.video, cfg.video.default_color_profile)
+                    pick_video_look(cfg.video, cfg.video.default_color_profile)
                 if cfg.interface.start_setup:
                     apply_setup(cfg, cfg.interface.start_setup, SETUP_START_PARTS)
                 if cfg.audio.start_volume >= 0 and not cfg.audio.bit_perfect:
@@ -1550,6 +1317,7 @@ _LOOK_KEYS = (
     "app_style",
     "win11_backdrop",
     "appearance_preset",
+    "color_palette",
     "accent_color",
     "glass_solidity",
     "reduce_transparency",
@@ -1626,6 +1394,8 @@ def apply_setup(config: AppConfig, name: str, parts: tuple[str, ...] | list[str]
             allowed = {"shape": _SHAPE_KEYS, "look": _LOOK_KEYS}.get(part)
             skip = _SETUP_SKIP.get(part, ())
             keep = {k: v for k, v in data.items() if (allowed is None or k in allowed) and k not in skip}
+            if part == "look" and keep.get("color_palette") not in COLOR_PALETTE_IDS:
+                keep["color_palette"] = COLOR_PALETTE_IDS[0]  # a setup made before palettes existed had RVL Blue
             _merge_dataclass(targets[part], copy.deepcopy(keep))
         used.append(part)
     return used

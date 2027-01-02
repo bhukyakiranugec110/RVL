@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rvl.ui.tokens import surface
+
 
 class CommandPaletteDialog(QDialog):
     """Lightweight searchable translucent command palette (Ctrl+K) for RVL."""
@@ -36,7 +38,8 @@ class CommandPaletteDialog(QDialog):
         card = QFrame()
         card.setObjectName("PaletteGlassCard")
         card.setStyleSheet(
-            "QFrame#PaletteGlassCard { background-color: rgba(16, 18, 26, 222); border: 1px solid rgba(255, 255, 255, 44); border-radius: 18px; color: #FFFFFF; }"
+            f"QFrame#PaletteGlassCard {{ background-color: {surface('rgba(16, 18, 26, 222)')}; }}"
+            "QFrame#PaletteGlassCard { border: 1px solid rgba(255, 255, 255, 44); border-radius: 18px; color: #FFFFFF; }"
             "QLineEdit { background-color: rgba(255, 255, 255, 20); border: 1px solid rgba(255, 255, 255, 36); border-radius: 12px; "
             "color: #FFFFFF; font-size: 13px; padding: 9px 12px; }"
             "QListWidget { background: transparent; border: none; color: rgba(255, 255, 255, 232); font-size: 12px; outline: none; }"

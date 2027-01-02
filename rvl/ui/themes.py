@@ -7,14 +7,19 @@ from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from rvl.engine.win32_display import is_windows_dark_theme
-from rvl.ui.material import SOLID_BG
+from rvl.ui.material import solid_bg
 from rvl.engine.dll_loader import get_resource_path
 from rvl.ui.tokens import (
+    RVL_BLUE,
     LiquidThemePalette,
     VideoStyleTokens,
+    accent_css,
     accent_ink,
+    color_palette,
+    hint_text,
     resolve_liquid_palette,
     resolve_video_style_tokens,
+    surface,
 )
 
 
@@ -58,8 +63,9 @@ def apply_theme(
         is_light=False,
         backdrop=win11_backdrop,
     )
-    # In 'auto' mode keep global menus/dialogs/sliders cool neutral slate/ice-blue instead of album pink
-    if eff_preset == "auto" and dark:
+    own_palette = color_palette().id != RVL_BLUE
+    # Menus, dialogs and sliders never take the album's colours. In RVL Blue a picked glow also colours them.
+    if eff_preset == "auto" or own_palette:
         accent = vtok.accent
         accent2 = vtok.accent_secondary
     else:
@@ -80,14 +86,14 @@ def apply_theme(
 
     pal = QPalette()
     if dark:
-        pal.setColor(QPalette.ColorRole.Window, QColor("#0B0715"))
+        pal.setColor(QPalette.ColorRole.Window, QColor(surface("#0B0715", 0.0)))
         pal.setColor(QPalette.ColorRole.WindowText, QColor("#FFFFFF"))
-        pal.setColor(QPalette.ColorRole.Base, QColor("#120C20"))
-        pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#19122B"))
-        pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#140E24"))
+        pal.setColor(QPalette.ColorRole.Base, QColor(surface("#120C20", 0.4)))
+        pal.setColor(QPalette.ColorRole.AlternateBase, QColor(surface("#19122B", 0.7)))
+        pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(surface("#140E24")))
         pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#FFFFFF"))
         pal.setColor(QPalette.ColorRole.Text, QColor("#FFFFFF"))
-        pal.setColor(QPalette.ColorRole.Button, QColor("#1E1730"))
+        pal.setColor(QPalette.ColorRole.Button, QColor(surface("#1E1730")))
         pal.setColor(QPalette.ColorRole.ButtonText, QColor("#FFFFFF"))
         pal.setColor(QPalette.ColorRole.Highlight, QColor(accent))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
@@ -113,12 +119,14 @@ def apply_theme(
 
     if dark:
         bd = str(win11_backdrop or "acrylic").strip().lower()
-        win_bg = SOLID_BG.get(bd, SOLID_BG["acrylic"]) if vtok.effective_transparency else SOLID_BG["none"]
+        win_bg = solid_bg(bd if bd in ("mica", "acrylic", "frost", "none") else "acrylic") if vtok.effective_transparency else solid_bg("none")
+        text = vtok.text_primary
+        list_bg = surface("#181B24")
         panel_bg = vtok.section_bg
         dim_bg = vtok.menu_bg
         input_bg = vtok.input_bg
         border_c = vtok.dialog_border
-        sel_bg = vtok.menu_hover_bg if (vtok.app_style == "windows" or eff_preset == "auto") else f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {accent}, stop:1 {accent2})"
+        sel_bg = vtok.selected_bg if (vtok.app_style == "windows" or eff_preset == "auto" or own_palette) else f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {accent}, stop:1 {accent2})"
         menu_rad = vtok.menu_radius
         menu_item_rad = 4 if vtok.app_style == "windows" else 10
         tab_rad = 4 if vtok.app_style == "windows" else 10
@@ -131,38 +139,52 @@ def apply_theme(
         dlg_bg = vtok.solid_fallback_rgba if not vtok.effective_transparency else vtok.dialog_bg
         ac = QColor(accent)
         sel_soft = f"rgba({ac.red()}, {ac.green()}, {ac.blue()}, 85)"
+        info = "background-color: rgba(12, 42, 77, 138); color: #BAE6FD; border: 1px solid rgba(2, 132, 199, 175)"
+        extra = ""
+        if own_palette:
+            info = f"background-color: {accent_css(34)}; color: {text}; border: 1px solid {accent_css(150)}"
+            light = resolve_video_style_tokens(
+                app_style, reduce_transparency=reduce_transparency, backdrop=win11_backdrop, over_video=True
+            )
+            extra = f"""
+        QMenu[overVideo="true"] {{ background-color: {light.menu_bg}; }}
+        QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+        QPlainTextEdit:focus, QListWidget:focus, QTableWidget:focus, QTreeWidget:focus, QTreeView:focus,
+        QCheckBox::indicator:focus {{ border-color: {accent}; }}
+        """
         qss = f"""
         * {{ font-family: {font_stack}; }}
-        QMainWindow, QWidget#MainRoot {{ background-color: {win_bg}; color: #FFFFFF; font-size: {font_sz}; }}
-        QDialog {{ background-color: {dlg_bg}; color: #FFFFFF; font-size: {font_sz}; }}
+        QMainWindow, QWidget#MainRoot {{ background-color: {win_bg}; color: {text}; font-size: {font_sz}; }}
+        QDialog {{ background-color: {dlg_bg}; color: {text}; font-size: {font_sz}; }}
         QMenuBar {{ background-color: {vtok.menubar_bg}; color: rgba(255, 255, 255, 235); border-bottom: 1px solid {vtok.menubar_border}; padding: 3px 6px; }}
         QMenuBar#GlassMenuBar {{ background: transparent; border: none; color: rgba(255, 255, 255, 240); padding: 2px 6px; }}
         QMenuBar::item {{ background: transparent; padding: 4px 10px; border-radius: {mb_item_rad}px; }}
-        QMenuBar::item:selected {{ background-color: {vtok.menubar_hover_bg}; color: #FFFFFF; }}
-        QMenu {{ background-color: {dim_bg}; color: #FFFFFF; border: 1px solid {vtok.menu_border}; border-radius: {menu_rad}px; padding: 6px; }}
+        QLabel[quiet="true"] {{ color: {hint_text()}; }}
+        QMenuBar::item:selected {{ background-color: {vtok.menubar_hover_bg}; color: {text}; }}
+        QMenu {{ background-color: {dim_bg}; color: {text}; border: 1px solid {vtok.menu_border}; border-radius: {menu_rad}px; padding: 6px; }}
         QMenu::item {{ background-color: transparent; padding: 6px 14px; border-radius: {menu_item_rad}px; }}
-        QMenu::item:selected {{ background-color: {sel_bg}; color: #FFFFFF; }}
+        QMenu::item:selected {{ background-color: {sel_bg}; color: {text}; }}
         QMenu::separator {{ height: 1px; background-color: {vtok.menu_sep}; margin: 4px 8px; }}
-        QToolTip {{ background-color: {dim_bg}; color: #FFFFFF; border: 1px solid {vtok.menu_border}; border-radius: 8px; padding: 5px 9px; }}
+        QToolTip {{ background: transparent; color: {text}; border: none; padding: 6px 10px; }}
         QWidget#ControlBar {{ background-color: {vtok.bar_bg}; border-top: 1px solid {vtok.bar_border}; }}
-        QWidget#PlaylistPanel {{ background-color: {"rgba(255, 255, 255, 8)" if vtok.app_style == "windows" else "rgba(12, 14, 22, 112)"}; border-left: 1px solid rgba(255, 255, 255, 22); }}
+        QWidget#PlaylistPanel {{ background-color: {"rgba(255, 255, 255, 8)" if vtok.app_style == "windows" else surface("rgba(12, 14, 22, 112)")}; border-left: 1px solid rgba(255, 255, 255, 22); }}
         QPushButton, QToolButton {{
-            background-color: {vtok.btn_bg}; color: #FFFFFF;
+            background-color: {vtok.btn_bg}; color: {text};
             border: 1px solid {vtok.btn_border}; border-radius: {btn_rad}px; padding: {pad}; {min_h}
         }}
         QPushButton:hover, QToolButton:hover {{ background-color: {vtok.btn_hover_bg}; border-color: rgba(255, 255, 255, 68); }}
         QPushButton:pressed, QToolButton:pressed {{ background-color: {vtok.btn_press_bg}; }}
         QPushButton:checked, QToolButton:checked {{
             background-color: {sel_bg};
-            border-color: rgba(255, 255, 255, 95); color: #FFFFFF; font-weight: 600;
+            border-color: rgba(255, 255, 255, 95); color: {text}; font-weight: 600;
         }}
         QPushButton#BarBtn {{
-            background-color: {vtok.btn_bg}; color: #FFFFFF;
+            background-color: {vtok.btn_bg}; color: {text};
             border: 1px solid {vtok.btn_border}; border-radius: {btn_rad}px;
             padding: {("6px 10px" if touch_mode else "3px 8px")}; font-size: 11px;
         }}
         QPushButton#BarBtn:hover {{ background-color: {vtok.btn_hover_bg}; }}
-        QPushButton#BarBtn:checked {{ background-color: rgba(255, 255, 255, 52); border-color: rgba(255,255,255,95); color: #FFFFFF; }}
+        QPushButton#BarBtn:checked {{ background-color: {sel_bg if own_palette else "rgba(255, 255, 255, 52)"}; border-color: rgba(255,255,255,95); color: {text}; }}
         QPushButton#PlayBtn {{
             background-color: {accent};
             border: 1px solid rgba(255, 255, 255, 95); color: {ink}; font-weight: 600;
@@ -170,20 +192,20 @@ def apply_theme(
         }}
         QGroupBox {{
             background-color: {panel_bg}; border: 1px solid {vtok.section_border};
-            border-radius: {grp_rad}px; margin-top: 14px; padding: 12px 10px 10px 10px; font-weight: 600; color: #FFFFFF;
+            border-radius: {grp_rad}px; margin-top: 14px; padding: 12px 10px 10px 10px; font-weight: 600; color: {text};
         }}
         QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 6px; color: rgba(255, 255, 255, 220); }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QListWidget, QTableWidget, QTreeWidget, QTreeView {{
-            background-color: {input_bg}; color: #FFFFFF; border: 1px solid {vtok.input_border};
+            background-color: {input_bg}; color: {text}; border: 1px solid {vtok.input_border};
             border-radius: {btn_rad}px; padding: 5px 9px; selection-background-color: {sel_soft};
         }}
         QComboBox QAbstractItemView {{
-            background-color: #181B24; color: #FFFFFF; border: 1px solid rgba(255, 255, 255, 36);
+            background-color: {list_bg}; color: {text}; border: 1px solid rgba(255, 255, 255, 36);
             border-radius: 6px; padding: 3px; outline: 0;
             selection-background-color: {accent}; selection-color: {ink};
         }}
         QComboBox QAbstractItemView::item {{
-            background-color: transparent; color: #FFFFFF; padding: 5px 10px; border-radius: 4px;
+            background-color: transparent; color: {text}; padding: 5px 10px; border-radius: 4px;
         }}
         QComboBox QAbstractItemView::item:selected {{
             background-color: {accent}; color: {ink};
@@ -193,7 +215,7 @@ def apply_theme(
             background-color: {tab_bg_unsel}; color: rgba(255, 255, 255, 175);
             padding: 7px 14px; border: 1px solid {tab_bdr_unsel}; border-radius: {tab_rad}px; margin-right: 4px;
         }}
-        QTabBar::tab:selected {{ background-color: {vtok.tab_active_bg}; color: #FFFFFF; font-weight: 700; {tab_sel_extra} }}
+        QTabBar::tab:selected {{ background-color: {vtok.tab_active_bg}; color: {text}; font-weight: 700; {tab_sel_extra} }}
         QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
         QScrollBar::handle:vertical {{ background: rgba(255, 255, 255, 58); border-radius: 4px; min-height: 24px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
@@ -209,7 +231,7 @@ def apply_theme(
         QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 72); background: rgba(255, 255, 255, 16); }}
         QCheckBox::indicator:checked {{ background: {accent}; border-color: rgba(255, 255, 255, 140); image: url("{tick}"); }}
         QLabel#BannerWarn {{ background-color: rgba(66, 32, 6, 138); color: #FDE68A; border: 1px solid rgba(217, 119, 6, 175); border-radius: 10px; padding: 7px 12px; }}
-        QLabel#BannerInfo {{ background-color: rgba(12, 42, 77, 138); color: #BAE6FD; border: 1px solid rgba(2, 132, 199, 175); border-radius: 10px; padding: 7px 12px; }}
+        QLabel#BannerInfo {{ {info}; border-radius: 10px; padding: 7px 12px; }}{extra}
         """
     else:
         win_bg = "#F4F6FB" if reduce_transparency else "#EEF2FA"

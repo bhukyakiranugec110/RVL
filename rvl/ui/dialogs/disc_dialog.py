@@ -45,7 +45,8 @@ class OpenDiscDialog(QDialog):
         layout.addLayout(path_row)
 
         note = QLabel("Local discs, ISO images, and VIDEO_TS / BDMV folders only (no network playback).")
-        note.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        note.setProperty("quiet", True)
+        note.setStyleSheet("font-size: 11px;")
         layout.addWidget(note)
 
         buttons = QDialogButtonBox(

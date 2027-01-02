@@ -261,6 +261,8 @@ class MpvController(QObject):
         self._load_last_drops: int | None = None
         self._load_recent: deque[int] = deque(maxlen=6)  # frames missed in each of the last seconds
         self._load_quiet_until = 0.0
+        self.drawn_size = (0, 0)  # what mpv draws now; it reports this itself, as asking would wait for a busy GPU
+        self.video_kind = ""  # "movie", "series", "anime", "short" or "": what the main window recognised
         self._driver_vendor = ""  # driver AI upscaler of the GPU that draws: "nvidia" (RTX), "intel" or ""
         self._driver_scale = 0.0
         self._driver_vf: list[str] = []
@@ -455,6 +457,12 @@ class MpvController(QObject):
 
         for prop_name in observed:
             self.player.observe_property(prop_name, _throttled_prop_cb)
+
+        def _drawn_size_cb(_name: str, od: Any) -> None:
+            if isinstance(od, dict):
+                self.drawn_size = int(od.get("w") or 0), int(od.get("h") or 0)
+
+        self.player.observe_property("osd-dimensions", _drawn_size_cb)
 
         @self.player.event_callback("file-loaded", "end-file", "audio-reconfig", "video-reconfig", "seek", "playback-restart")
         def _on_event(event: Any) -> None:
@@ -2688,6 +2696,7 @@ class MpvController(QObject):
                 "windows_hdr_supported": bool(hdr_info.supported),
                 "hdr_mode": v_cfg.hdr_mode,
                 "color_profile_name": v_cfg.color_profile_name,
+                "look_summary": v_cfg.color_profile_name + (" (automatic)" if v_cfg.auto_look and self.video_kind else ""),
                 "hdr_short": hdr_short,
                 "hdr_detail": hdr_detail,
                 "hdr_compute_peak": hdr_compute_live,

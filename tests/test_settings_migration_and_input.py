@@ -269,7 +269,7 @@ def test_video_color_profiles_and_bit_perfect_wasapi_reset(tmp_path: Path) -> No
     assert reloaded.video.color_temp == 0.25
     assert reloaded.video.hdr_shadow_lift == 1.05
     assert apply_color_profile_to_config(reloaded.video, "Vivid HDR") is True
-    assert reloaded.video.saturation == 5.0
+    assert reloaded.video.saturation == 0.0 and reloaded.video.vibrance == 0.44
 
 
 def test_output_profiles_and_video_dr_presets(tmp_path: Path) -> None:
@@ -293,8 +293,8 @@ def test_output_profiles_and_video_dr_presets(tmp_path: Path) -> None:
 
     assert apply_color_profile_to_config(cfg.video, "Bright Room") is True
     assert cfg.video.exposure_boost == 0.18
-    assert cfg.video.adaptive_dr == 0.32
-    assert cfg.video.target_peak == "130"
+    assert cfg.video.adaptive_dr == 0.28
+    assert cfg.video.target_peak == "200"
     assert apply_color_profile_to_config(cfg.video, "Original / Reference") is True
     assert cfg.video.exposure_boost == 0.0 and cfg.video.filmic_contrast == 0.0
     assert cfg.video.target_peak == "auto" and cfg.video.hdr_tone_trc == "auto"

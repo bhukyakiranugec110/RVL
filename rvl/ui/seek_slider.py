@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPaintEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSlider, QStyle, QStyleOptionSlider, QToolTip, QVBoxLayout, QWidget
 
-from rvl.ui.tokens import accent_hex
+from rvl.ui.tokens import accent_hex, surface
 
 
 def format_timestamp(seconds: float) -> str:
@@ -28,9 +28,7 @@ class _SpritePreviewPopup(QWidget):
             parent,
             Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint,
         )
-        self.setStyleSheet(
-            f"background-color: #0F172A; border: 1px solid {accent_hex()}; border-radius: 6px; color: #F8FAFC;"
-        )
+        self.restyle()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(2)
@@ -42,6 +40,10 @@ class _SpritePreviewPopup(QWidget):
         self.time_lbl.setStyleSheet("font-size: 11px; font-weight: 600; border: none;")
         layout.addWidget(self.img_lbl)
         layout.addWidget(self.time_lbl)
+
+    def restyle(self) -> None:
+        back = surface("#0F172A", over_video=True)
+        self.setStyleSheet(f"background-color: {back}; border: 1px solid {accent_hex()}; border-radius: 6px; color: #F8FAFC;")
 
 
 class SeekSlider(QSlider):
@@ -96,6 +98,8 @@ class SeekSlider(QSlider):
     def apply_video_tokens(self, tokens) -> None:
         """Apply Windows Acrylic or iOS Liquid Glass track/fill colours without altering size or geometry."""
         self._apply_slider_style(tokens.slider_track, tokens.slider_fill, "#FFFFFF")
+        if self._popup is not None:
+            self._popup.restyle()
 
     def set_duration(self, duration: float) -> None:
         self._duration = max(0.0, float(duration))

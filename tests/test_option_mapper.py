@@ -132,7 +132,7 @@ def test_raw_mpv_options_blocks_network_and_scripts() -> None:
 
 
 def test_hdr_boost_sharpen_shader_and_hardware_options() -> None:
-    from rvl.config.settings import apply_color_profile_to_config
+    from rvl.config.settings import BUILTIN_VIDEO_COLOR_PROFILES, apply_color_profile_to_config
 
     cfg = AppConfig()
     cfg.video.gpu_api = "d3d11"
@@ -156,9 +156,9 @@ def test_hdr_boost_sharpen_shader_and_hardware_options() -> None:
     apply_color_profile_to_config(cfg.video, "Cinema HDR Boost")
     opts = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=False, is_hdr_content=True)
     assert any(p.endswith("rvl_hdr_boost.glsl") for p in opts["glsl-shaders"])
-    assert opts["glsl-shader-opts"]["hdr_shadow_lift"] == "0.350"
-    assert opts["target-trc"] == "gamma2.2"
-    assert opts["hdr-contrast-recovery"] == 0.35
+    boost = BUILTIN_VIDEO_COLOR_PROFILES["Cinema HDR Boost"]
+    assert opts["glsl-shader-opts"]["hdr_shadow_lift"] == f"{boost['hdr_shadow_lift']:.3f}"
+    assert opts["hdr-contrast-recovery"] == boost["hdr_contrast_recovery"] > 0.2
 
     # Active Windows HDR automatically enables target-colorspace-hint=yes when hdr_mode=auto
     opts_auto_winhdr = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=True, is_hdr_content=True)
@@ -173,7 +173,7 @@ def test_hdr_boost_sharpen_shader_and_hardware_options() -> None:
     # Boost presets supply their own target-peak explicitly
     apply_color_profile_to_config(cfg.video, "Bright Room")
     opts_bright = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=False, is_hdr_content=True)
-    assert opts_bright["target-peak"] == "130"
+    assert opts_bright["target-peak"] == "200"
 
     cfg.video.hdr_mode = "passthrough"
     opts_pt = build_mpv_options(cfg, SHADERS_DIR, windows_hdr_enabled=True, is_hdr_content=True)

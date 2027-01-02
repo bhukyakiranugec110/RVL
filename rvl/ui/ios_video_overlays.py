@@ -20,6 +20,8 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleEvent,
     QColor,
     QFont,
     QFontMetrics,
@@ -63,7 +65,18 @@ from rvl.ui.reveal_effect import (
     retint_glass_stylesheets,
 )
 from rvl.ui.seek_slider import format_timestamp
-from rvl.ui.tokens import VideoStyleTokens, accent_hex, accent_ink, clean_video_title, glass_ink, resolve_video_style_tokens, ui_font
+from rvl.ui.palette_dots import ICON_PREFIX, paint_marble
+from rvl.ui.tokens import (
+    VideoStyleTokens,
+    accent_hex,
+    accent_ink,
+    clean_video_title,
+    glass_ink,
+    palette_by_id,
+    resolve_video_style_tokens,
+    ui_font,
+)
+from rvl.ui.transport_keys import TIP_BACK, TIP_FORWARD, TIP_NEXT, TIP_PREV, name_key, wire_back_and_forward
 
 # Light/dark state of the iOS glass overlays (all overlays of the app share one appearance).
 _GLASS_LIGHT: list[bool] = [False]
@@ -316,7 +329,7 @@ class _IosIconBtn(QPushButton):
         self._hover_prog = 0.0
         self._press_scale = 1.0
         self._motion_enabled = True
-        self._accent = QColor("#4FA3FF")
+        self._accent = QColor(accent_hex("ios"))
         self.setFixedSize(*size) if text == "" else self.setFixedHeight(size[1])
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFont(ui_font(12, QFont.Weight.DemiBold))
@@ -678,7 +691,7 @@ class ChapterSeekBar(QWidget):
         self._sprite_cols = 0
         self._sprite_rows = 0
         self._sprite_interval = 0.0
-        self._accent = QColor("#4FA3FF")
+        self._accent = QColor(accent_hex("ios"))
         self._preview_cache = FramePreviewCache(self, debounce_ms=100)
         self._preview_cache.frame_ready.connect(self._on_frame_ready)
         self._bubble = _SeekHoverBubble(owner)
@@ -1126,8 +1139,9 @@ class IosBottomDock(_OwnedGlassWindow):
     play_pause_clicked = Signal()
     prev_clicked = Signal()
     next_clicked = Signal()
-    seek_back_10 = Signal()
-    seek_fwd_10 = Signal()
+    chapter_clicked = Signal(int)  # -1 back, 1 forward
+    wind_started = Signal(int)
+    wind_ended = Signal()
     seek_requested = Signal(float)
     volume_changed = Signal(int)
     mute_clicked = Signal()
@@ -1169,10 +1183,12 @@ class IosBottomDock(_OwnedGlassWindow):
         ctrl_row.setSpacing(8)
 
         self.btn_prev = _IosIconBtn("prev", size=(34, 34), icon_size=16, parent=self.card)
-        self.btn_b10 = _IosIconBtn("seek_back_10", size=(34, 34), icon_size=19, parent=self.card)
+        self.btn_back = _IosIconBtn("rewind", size=(34, 34), icon_size=18, parent=self.card)
         self.btn_play = _IosPlayCircleBtn(self.card)
-        self.btn_f10 = _IosIconBtn("seek_fwd_10", size=(34, 34), icon_size=19, parent=self.card)
+        self.btn_forward = _IosIconBtn("forward", size=(34, 34), icon_size=18, parent=self.card)
         self.btn_next = _IosIconBtn("next", size=(34, 34), icon_size=16, parent=self.card)
+        for b, tip in ((self.btn_prev, TIP_PREV), (self.btn_back, TIP_BACK), (self.btn_forward, TIP_FORWARD), (self.btn_next, TIP_NEXT)):
+            name_key(b, tip)
 
         self.btn_chip_res = QPushButton("4K")
         self.btn_chip_hdr = QPushButton("SDR")
@@ -1211,10 +1227,10 @@ class IosBottomDock(_OwnedGlassWindow):
         self.btn_fs = _IosIconBtn("fullscreen", size=(34, 34), icon_size=16, parent=self.card)
         self.btn_fs.setToolTip("Fullscreen (F)")
 
-        ctrl_row.addWidget(self.btn_prev)
-        ctrl_row.addWidget(self.btn_b10)
         ctrl_row.addWidget(self.btn_play)
-        ctrl_row.addWidget(self.btn_f10)
+        ctrl_row.addWidget(self.btn_prev)
+        ctrl_row.addWidget(self.btn_back)
+        ctrl_row.addWidget(self.btn_forward)
         ctrl_row.addWidget(self.btn_next)
         ctrl_row.addSpacing(8)
         ctrl_row.addWidget(self.btn_chip_res)
@@ -1233,9 +1249,8 @@ class IosBottomDock(_OwnedGlassWindow):
         root.addWidget(self.card)
 
         self.btn_prev.clicked.connect(self.prev_clicked.emit)
-        self.btn_b10.clicked.connect(self.seek_back_10.emit)
+        self.hold_keys = wire_back_and_forward(self, self.btn_back, self.btn_forward, self.chapter_clicked)
         self.btn_play.clicked.connect(self.play_pause_clicked.emit)
-        self.btn_f10.clicked.connect(self.seek_fwd_10.emit)
         self.btn_next.clicked.connect(self.next_clicked.emit)
         self.btn_speed.clicked.connect(self.speed_clicked.emit)
         self.btn_subs.clicked.connect(self.subtitles_clicked.emit)
@@ -1399,6 +1414,9 @@ class _KeycapRow(QPushButton):
         self._hovered = False
         self._hover_prog = 0.0
         self._motion_enabled = True
+        self.setAccessibleName(label)
+        if checked:
+            self.setAccessibleDescription("selected")
         self.setEnabled(bool(enabled))
         self.setFixedHeight(36)
         self.setMinimumWidth(250)
@@ -1418,6 +1436,15 @@ class _KeycapRow(QPushButton):
 
     def set_motion_enabled(self, enabled: bool) -> None:
         self._motion_enabled = bool(enabled)
+
+    @property
+    def has_submenu(self) -> bool:
+        return self._has_sub
+
+    def set_pointed(self, on: bool) -> None:
+        """Highlight from the arrow keys, the same as under the mouse."""
+        self._hover_anim.stop()
+        self._set_hover_prog(1.0 if on else 0.0)
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -1456,8 +1483,12 @@ class _KeycapRow(QPushButton):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(_ink(int(round((22 if _GLASS_LIGHT[0] else 30) * self._hover_prog))))
             p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), 10.0, 10.0)
-        ico_name = "check" if self._checked else (self._ico or "")
-        if ico_name:
+        ico_name = self._ico or ""
+        if ico_name.startswith(ICON_PREFIX):
+            marble = palette_by_id(ico_name.removeprefix(ICON_PREFIX))
+            paint_marble(p, QPointF(20.0, r.center().y()), 18.0, marble, selected=self._checked)
+        elif self._checked or ico_name:
+            ico_name = "check" if self._checked else ico_name
             draw_line_icon(
                 p,
                 ico_name,
@@ -1510,6 +1541,7 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
         self._sub_popup: IosGlassMenuPopup | None = None
         self._parent_popup: IosGlassMenuPopup | None = None
         self._outside_filter_installed = False
+        self._key_row: _KeycapRow | None = None  # row reached with the arrow keys
         self._closing_chain = False
         self._dismissed_by_action = False
         self._dismissed_by_switch = False
@@ -1580,9 +1612,57 @@ class IosGlassMenuPopup(_OwnedGlassWindow):
                     self._close_chain()
                     event.accept()
                     return True
+                if event.key() in self._NAV_KEYS and self._deepest()._navigate(event.key()):
+                    event.accept()
+                    return True
+            elif et == QEvent.Type.ShortcutOverride and isinstance(event, QKeyEvent):
+                if event.key() in self._NAV_KEYS and not event.modifiers():
+                    event.accept()  # arrows move in the open menu instead of seeking in the video
+                    return True
             elif et == QEvent.Type.ApplicationDeactivate:
                 self._close_chain()
         return super().eventFilter(watched, event)
+
+    # ---- keyboard: these menus never take the focus from the player, so the keys are read here ----
+
+    _NAV_KEYS = (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Return, Qt.Key.Key_Enter)
+
+    def _deepest(self) -> "IosGlassMenuPopup":
+        cur: IosGlassMenuPopup = self
+        while cur._sub_popup is not None and cur._sub_popup.isVisible():
+            cur = cur._sub_popup
+        return cur
+
+    def _navigate(self, key: int) -> bool:
+        rows = [r for r in self.findChildren(_KeycapRow) if r.isEnabled() and r.isVisible()]
+        if not rows:
+            return False
+        at = rows.index(self._key_row) if self._key_row in rows else -1
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            step = 1 if key == Qt.Key.Key_Down else -1
+            self._point_at(rows[(at + step) % len(rows)] if at >= 0 else rows[0 if step > 0 else -1])
+        elif key == Qt.Key.Key_Left:
+            if self._parent_popup is None:
+                return at >= 0
+            parent = self._parent_popup
+            parent._sub_popup = None
+            self.close()
+            self.deleteLater()
+        elif at >= 0 and (key != Qt.Key.Key_Right or rows[at].has_submenu):
+            row = rows[at]
+            row.click()
+            if row.has_submenu and self._sub_popup is not None:
+                self._sub_popup._navigate(Qt.Key.Key_Down)
+        else:
+            return at >= 0
+        return True
+
+    def _point_at(self, row: "_KeycapRow") -> None:
+        if self._key_row is not None:
+            self._key_row.set_pointed(False)
+        self._key_row = row
+        row.set_pointed(True)
+        QAccessible.updateAccessibility(QAccessibleEvent(row, QAccessible.Event.Focus))
 
     def apply_video_tokens(self, tokens: VideoStyleTokens, *, allow_topmost: bool | None = None) -> None:
         super().apply_video_tokens(tokens, allow_topmost=allow_topmost)
@@ -1764,6 +1844,10 @@ class IosToastOverlay(_OwnedGlassWindow):
         lay.addWidget(self.lbl, 1)
         lay.addWidget(self.btn_fix)
         root.addWidget(self.card)
+
+    def apply_video_tokens(self, tokens: VideoStyleTokens, *, allow_topmost: bool | None = None) -> None:
+        super().apply_video_tokens(tokens, allow_topmost=allow_topmost)
+        self._style_fix_button()
 
     def _style_fix_button(self) -> None:
         acc = accent_hex("ios")

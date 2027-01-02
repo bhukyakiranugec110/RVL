@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from rvl.ui.icons import line_icon
+from rvl.ui.tokens import surface
 
 
 class PipMiniControls(QWidget):
@@ -37,29 +38,8 @@ class PipMiniControls(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        card = QFrame()
-        card.setStyleSheet(
-            """
-            QFrame {
-                background-color: rgba(10, 4, 20, 212);
-                border: 1px solid rgba(255, 255, 255, 42);
-                border-radius: 18px;
-                color: #FFFFFF;
-            }
-            QPushButton {
-                background-color: rgba(255, 255, 255, 20);
-                border: 1px solid rgba(255, 255, 255, 36);
-                border-radius: 12px;
-                color: #FFFFFF;
-                padding: 4px 8px;
-                font-size: 11px;
-                font-weight: 600;
-            }
-            QPushButton:hover {
-                background-color: rgba(255, 255, 255, 40);
-            }
-            """
-        )
+        self._card = card = QFrame()
+        self.restyle()
         hl = QHBoxLayout(card)
         hl.setContentsMargins(10, 6, 10, 6)
         hl.setSpacing(6)
@@ -102,6 +82,30 @@ class PipMiniControls(QWidget):
         self.sld_opacity.valueChanged.connect(lambda v: self.opacity_changed.emit(v / 100.0))
         self.btn_snap.clicked.connect(self._cycle_corner)
         self.btn_restore.clicked.connect(self.restore_clicked.emit)
+
+    def restyle(self) -> None:
+        self._card.setStyleSheet(
+            f"QFrame {{ background-color: {surface('rgba(10, 4, 20, 212)', over_video=True)}; }}"
+            """
+            QFrame {
+                border: 1px solid rgba(255, 255, 255, 42);
+                border-radius: 18px;
+                color: #FFFFFF;
+            }
+            QPushButton {
+                background-color: rgba(255, 255, 255, 20);
+                border: 1px solid rgba(255, 255, 255, 36);
+                border-radius: 12px;
+                color: #FFFFFF;
+                padding: 4px 8px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(255, 255, 255, 40);
+            }
+            """
+        )
 
     def _cycle_corner(self) -> None:
         corners = ("bottom_right", "bottom_left", "top_right", "top_left")

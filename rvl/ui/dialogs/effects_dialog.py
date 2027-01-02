@@ -44,12 +44,14 @@ from rvl.config.settings import (
     AppConfig,
     SubtitleConfig,
     apply_audio_profile_to_config,
-    apply_color_profile_to_config,
     apply_hdr_grade_preset,
     apply_output_profile_to_audio,
     hdr_grade_values,
+    pick_video_look,
     save_current_to_output_profile,
+    settle_video_look,
 )
+from rvl.config.video_looks import OWN_LOOK, REFERENCE
 from rvl.engine.audiophile import set_audiophile_mode
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.mpv_controller import MpvController
@@ -77,7 +79,8 @@ from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_win
 from rvl.ui.audiophile_page import AudiophilePage
 from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
 from rvl.ui.frost import mark_frosted, paint_frosted_window
-from rvl.ui.tokens import VideoStyleTokens, main_button_qss, resolve_video_style_tokens
+from rvl.ui.look_picker import choose_look, fill_look_combo
+from rvl.ui.tokens import VideoStyleTokens, main_button_qss, resolve_video_style_tokens, small_text, surface
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
@@ -172,6 +175,9 @@ class EffectsDialog(QDialog):
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         """Apply Part A Windows Acrylic/Mica glass materials without changing dialog layout."""
         self._style_save_button()
+        blue = small_text("#7DD3FC")
+        self.lbl_display_summary.setStyleSheet(f"font-size: 11px; color: {blue}; font-weight: 600; background: transparent;")
+        self.lbl_picture_mode.setStyleSheet(f"font-size: 11px; color: {blue}; background: transparent;")
         self._video_tokens = tokens
         self.setStyleSheet(
             f"""
@@ -262,14 +268,14 @@ class EffectsDialog(QDialog):
                 border-radius: 7px;
             }}
             QComboBox QAbstractItemView {{
-                background-color: #181B24;
-                color: #FFFFFF;
+                background-color: {surface("#181B24")};
+                color: {tokens.text_primary};
                 border: 1px solid rgba(255, 255, 255, 36);
                 border-radius: 6px;
                 padding: 3px;
                 outline: 0;
                 selection-background-color: {tokens.accent};
-                selection-color: #FFFFFF;
+                selection-color: {tokens.accent_ink};
             }}
             """
         )
@@ -417,9 +423,6 @@ class EffectsDialog(QDialog):
         dg.setVerticalSpacing(6)
         self.lbl_display_summary = QLabel("Detecting display capabilities...")
         self.lbl_display_summary.setWordWrap(True)
-        self.lbl_display_summary.setStyleSheet(
-            "font-size: 11px; color: #7DD3FC; font-weight: 600; background: transparent;"
-        )
         self.cmb_display_tuning = QComboBox()
         self.cmb_display_tuning.addItem("Off (Manual Only)", "off")
         self.cmb_display_tuning.addItem("Accurate (Reference Hardware Match)", "accurate")
@@ -471,7 +474,8 @@ class EffectsDialog(QDialog):
         self.btn_clear_panel_cache = QPushButton("Clear Cache")
         self.btn_clear_panel_cache.setToolTip("Delete cached downloaded panel profiles")
         self.lbl_panel_scan_status = QLabel("On-demand cloud profiles: offline until clicked.")
-        self.lbl_panel_scan_status.setStyleSheet("font-size: 11px; color: #94A3B8; background: transparent;")
+        self.lbl_panel_scan_status.setProperty("quiet", True)
+        self.lbl_panel_scan_status.setStyleSheet("font-size: 11px; background: transparent;")
         self.lbl_panel_scan_status.setWordWrap(True)
         self.btn_scan_panel.clicked.connect(self._scan_and_download_panel_profile)
         self.btn_clear_panel_cache.clicked.connect(self._clear_panel_profile_cache)
@@ -562,7 +566,6 @@ class EffectsDialog(QDialog):
         self.sld_hdr_bright.setToolTip("Makes bright parts shine more without bleaching them. Works on every video.")
         self.lbl_picture_mode = QLabel("")
         self.lbl_picture_mode.setWordWrap(True)
-        self.lbl_picture_mode.setStyleSheet("font-size: 11px; color: #7DD3FC; background: transparent;")
         hg.addWidget(self.lbl_picture_mode, 4, 0, 1, 3)
         hg.addWidget(self.chk_icc_auto, 5, 0, 1, 3)
         for col in range(3):
@@ -677,13 +680,15 @@ class EffectsDialog(QDialog):
         look_row.setSpacing(6)
         self.cmb_looks = QComboBox()
         btn_save_look = QPushButton("Save Profile...")
+        look_row.addWidget(QLabel("Video profile:"))
         look_row.addWidget(self.cmb_looks, 1)
         look_row.addWidget(btn_save_look)
 
         look_actions = QHBoxLayout()
         look_actions.setSpacing(6)
         self.lbl_color_startup_default = QLabel("Startup default: (None — Remember Last)")
-        self.lbl_color_startup_default.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        self.lbl_color_startup_default.setProperty("quiet", True)
+        self.lbl_color_startup_default.setStyleSheet("font-size: 11px;")
         btn_color_default = QPushButton("Set Startup Default")
         btn_del_look = self.btn_del_look = QPushButton("Delete")
         btn_imp_look = QPushButton("Import...")
@@ -940,7 +945,8 @@ class EffectsDialog(QDialog):
 
         prof_row = QHBoxLayout()
         self.lbl_startup_default = QLabel("Startup default: RVK")
-        self.lbl_startup_default.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        self.lbl_startup_default.setProperty("quiet", True)
+        self.lbl_startup_default.setStyleSheet("font-size: 11px;")
         self.chk_headroom_guard = QCheckBox("Auto-Headroom Guard")
         self.chk_headroom_guard.setToolTip("Optional gentle trim only when combined boost exceeds +8 dB (final 32-bit float limiter already prevents clipping)")
         self.chk_content_auto = QCheckBox("Smart Auto EQ")
@@ -1078,7 +1084,8 @@ class EffectsDialog(QDialog):
         wide_top.addWidget(self.cmb_widener_mode)
         wide_top.addStretch(1)
         wide_note = QLabel("Tip: 'Symmetric Mid/Side Stage' clearly widens stereo using M/S width (0–200%). 'BS2B' is subtle headphone crossfeed that blends L↔R.")
-        wide_note.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        wide_note.setProperty("quiet", True)
+        wide_note.setStyleSheet("font-size: 11px;")
         wide_note.setWordWrap(True)
         wide_layout.addLayout(wide_top)
         wide_layout.addWidget(wide_note)
@@ -1326,7 +1333,8 @@ class EffectsDialog(QDialog):
         audio_save_row.setContentsMargins(2, 2, 2, 0)
         audio_save_row.setSpacing(8)
         self.lbl_audio_live_status = QLabel("")
-        self.lbl_audio_live_status.setStyleSheet("font-size: 11px; color: #94A3B8; background: transparent;")
+        self.lbl_audio_live_status.setProperty("quiet", True)
+        self.lbl_audio_live_status.setStyleSheet("font-size: 11px; background: transparent;")
         self.btn_reset_audio = QPushButton("Reset Audio")
         self.btn_reset_audio.setToolTip("Reset Preamp, EQ bands, Bass/Treble, Balance, Compressor & Widener to neutral defaults")
         self.btn_reset_audio.clicked.connect(self._reset_audio_effects)
@@ -1951,6 +1959,8 @@ class EffectsDialog(QDialog):
     def _set_lut(self, path: str) -> None:
         self.config.video.lut_path = path
         self.edit_lut.setText(path)
+        settle_video_look(self.config.video)
+        self._refresh_color_profile_combo()
         self.config_applied.emit()
 
     def _browse_target_lut(self) -> None:
@@ -2029,21 +2039,7 @@ class EffectsDialog(QDialog):
         self.config_applied.emit()
 
     def _refresh_color_profile_combo(self) -> None:
-        self.cmb_looks.clear()
-        seen: set[str] = set()
-        for name in sorted(self.config.video.saved_looks.keys(), key=str.lower):
-            self.cmb_looks.addItem(f"[Profile] {name}", ("custom", name))
-            seen.add(name)
-        for name in BUILTIN_VIDEO_COLOR_PROFILES:
-            if name not in seen:
-                self.cmb_looks.addItem(name, ("builtin", name))
-                seen.add(name)
-        target = self.config.video.color_profile_name or "Default"
-        for idx in range(self.cmb_looks.count()):
-            data = self.cmb_looks.itemData(idx)
-            if isinstance(data, tuple) and data[1] == target:
-                self.cmb_looks.setCurrentIndex(idx)
-                break
+        fill_look_combo(self.cmb_looks, self.config.video, getattr(self.mpv_ctrl, "video_kind", ""))
 
     def _capture_current_color_profile(self) -> dict[str, object]:
         v = self.config.video
@@ -2090,21 +2086,23 @@ class EffectsDialog(QDialog):
         clean = name.strip()
         self.config.video.saved_looks[clean] = self._capture_current_color_profile()
         self.config.video.color_profile_name = clean
+        self.config.video.auto_look = False
         self.refresh_from_config()
         self.config_applied.emit()
 
     def _apply_selected_look(self) -> None:
-        data = self.cmb_looks.currentData()
-        if not isinstance(data, tuple):
-            return
-        _kind, name = data
-        if apply_color_profile_to_config(self.config.video, str(name)):
+        if choose_look(self.config.video, self.cmb_looks.currentData()):
             self.refresh_from_config()
             self.config_applied.emit()
 
     def _set_color_startup_default(self) -> None:
         data = self.cmb_looks.currentData()
         target_name = str(data[1]) if isinstance(data, tuple) else (self.config.video.color_profile_name or "")
+        if target_name == OWN_LOOK:
+            self._save_named_look()  # it needs a name before RVL can open with it
+            if self.config.video.color_profile_name == OWN_LOOK:
+                return
+            target_name = self.config.video.color_profile_name
         if not target_name or target_name == "Default":
             self.config.video.default_color_profile = ""
         else:
@@ -2274,6 +2272,10 @@ class EffectsDialog(QDialog):
         v.saturation = float(self.sld_sat.value())
         v.gamma = float(self.sld_gamma.value())
         v.hue = float(self.sld_hue.value())
+        look = (v.color_profile_name, v.auto_look)
+        settle_video_look(v)
+        if look != (v.color_profile_name, v.auto_look):
+            self._refresh_color_profile_combo()
         self._update_hdr_status_banner()
         self._update_igpu_fast_banner()
         self.config_applied.emit()
@@ -2317,7 +2319,7 @@ class EffectsDialog(QDialog):
         self.config.video.target_peak = "auto"
         self.config.video.hdr_reference_white = "auto"
         self.config.video.deband = False
-        self.config.video.color_profile_name = "Original / Reference"
+        pick_video_look(self.config.video, REFERENCE)
         self._refresh_color_profile_combo()
         self._loading = False
         self._apply_video_from_ui()
@@ -2793,8 +2795,8 @@ class EffectsDialog(QDialog):
         summary = " + ".join(parts) if parts else "No effects active"
         prefix = "Saved & applied" if saved else "Live"
         auto_note = "  •  Smart Auto EQ ON" if getattr(a, "content_auto_mode", False) else ""
-        col = "#4ADE80" if saved else "#94A3B8"
-        self.lbl_audio_live_status.setStyleSheet(f"font-size: 11px; color: {col}; background: transparent;")
+        col = "color: #4ADE80; " if saved else ""
+        self.lbl_audio_live_status.setStyleSheet(f"font-size: 11px; {col}background: transparent;")
         self.lbl_audio_live_status.setText(f"{prefix} ({af_n} filters): {summary}{auto_note}")
 
     def _save_and_apply_audio_effects(self) -> None:

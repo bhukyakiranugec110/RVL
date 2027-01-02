@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QWidget
 from rvl.engine.dll_loader import get_resource_path
 from rvl.ui.liquid_glass import GlassPillButton
 from rvl.ui.material import window_material
-from rvl.ui.tokens import ui_font
+from rvl.ui.tokens import RVL_BLUE, color_palette, home_hint_color, resolve_liquid_palette, ui_font
 
 
 class IdleLogoView(QWidget):
@@ -56,9 +56,9 @@ class IdleLogoView(QWidget):
             btn.setFixedHeight(36)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.clicked.connect(sig.emit)
-        self._glow_accent = QColor("#38BDF8")
-        self._glow_secondary = QColor("#4F46E5")
-        self._base_hex = "#080A10"
+        pal = resolve_liquid_palette()
+        self._glow_accent, self._glow_secondary = (QColor(c) for c in pal.home_glow)
+        self._base_hex = pal.canvas_base
         self._light_mode = False
 
     def apply_palette_colors(self, *, base_hex: str, accent: str, secondary: str, is_light: bool) -> None:
@@ -113,7 +113,8 @@ class IdleLogoView(QWidget):
         glass = window_material().paint(painter, self)
         if not glass:
             painter.fillRect(self.rect(), QColor(self._base_hex))
-        aura = 0.45 if glass else 1.0  # softer glow over Mica/Acrylic so the material stays visible
+        # Softer glow over Mica/Acrylic so the material stays visible; a palette's own glow may show a little more.
+        aura = (0.45 if color_palette().id == RVL_BLUE else 0.8) if glass else 1.0
 
         # Subtle Liquid Glass drifting ambient aura behind centered RVL badge
         g1 = QRadialGradient(w * 0.36, h * 0.38, max(w, h) * 0.48)
@@ -148,7 +149,7 @@ class IdleLogoView(QWidget):
         painter.setPen(QColor("#111827" if self._light_mode else "#FFFFFF"))
         painter.setFont(ui_font(18, QFont.Weight.ExtraBold, tight_tracking=True))
         painter.drawText(QRectF(0.0, cy + logo_dim + 12.0, w, 28.0), Qt.AlignmentFlag.AlignCenter, "RVL")
-        painter.setPen(QColor("#4B5563" if self._light_mode else "#B8B2CC"))
+        painter.setPen(QColor("#4B5563" if self._light_mode else home_hint_color()))
         painter.setFont(ui_font(11, QFont.Weight.Normal))
         painter.drawText(
             QRectF(0.0, cy + logo_dim + 42.0, w, 22.0),

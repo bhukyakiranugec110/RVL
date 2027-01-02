@@ -47,7 +47,7 @@ class _GpuPanel(QWidget):
         for name in ("video_params_changed", "driver_upscale_changed"):
             sig = getattr(ctrl, name, None)
             if sig is not None:
-                sig.connect(lambda *_a: self._note_soon())
+                sig.connect(self._note_soon)  # a plain method: dropped by Qt together with the panel
 
     def _emit_changed(self) -> None:
         self.changed.emit()

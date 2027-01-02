@@ -18,7 +18,7 @@ from shiboken6 import isValid
 
 from rvl.engine.win32_shell import glass_panel_rects, window_corner_radius
 from rvl.ui.material import window_material
-from rvl.ui.tokens import VideoStyleTokens, glass_alpha
+from rvl.ui.tokens import VideoStyleTokens, glass_alpha, surface
 
 if TYPE_CHECKING:
     from rvl.ui.main_window import MainWindow
@@ -29,10 +29,15 @@ FROST_EVENTS = frozenset(
 
 
 _FROSTED = "rvlFrosted"  # marks a window that is frosted glass with every backdrop, not only "Frosted Glass"
-_TINT = (38, 45, 60)
+_TINT = "#262D3C"
 _TINT_ALPHA = 190  # how solid the big windows are over a video: text stays easy to read, the picture only glows through
 _players: "weakref.WeakSet[FrostGlass]" = weakref.WeakSet()
 _marked: "weakref.WeakSet[QWidget]" = weakref.WeakSet()
+
+
+def _tint(alpha: int = 255, *, dim: float = 1.0, over_video: bool = False) -> QColor:
+    c = QColor(surface(_TINT, over_video=over_video))
+    return QColor(round(c.red() * dim), round(c.green() * dim), round(c.blue() * dim), alpha)
 
 
 def mark_frosted(window: QWidget) -> None:
@@ -65,7 +70,7 @@ def paint_frosted_window(p: QPainter, widget: QWidget, tokens: VideoStyleTokens,
     path = QPainterPath()
     path.addRoundedRect(rect, radius, radius)
     if not tokens.effective_transparency:
-        p.fillPath(path, QColor(22, 24, 32))
+        p.fillPath(path, QColor(surface("#161820")))
         p.setPen(QPen(QColor(255, 255, 255, 30), 1.0))
         p.drawPath(path)
         return
@@ -78,11 +83,11 @@ def paint_frosted_window(p: QPainter, widget: QWidget, tokens: VideoStyleTokens,
         mat.paint(p, widget, "panel")
         extra = max(0, glass_alpha(120) - 120)
         if extra:
-            p.fillRect(rect, QColor(*_TINT, extra))
+            p.fillRect(rect, _tint(extra))
     else:
-        tint = QColor(*_TINT, max(150, glass_alpha(_TINT_ALPHA)))  # clear enough to glow, never hard to read
+        tint = _tint(max(150, glass_alpha(_TINT_ALPHA)), over_video=True)  # clear enough to glow, never hard to read
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(widget.rect(), QColor(*(round(c * 0.86) for c in _TINT)))
+        p.fillRect(widget.rect(), _tint(dim=0.86, over_video=True))
         p.fillRect(live, tint)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
     sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())

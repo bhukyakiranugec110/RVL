@@ -70,8 +70,11 @@ from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 from rvl.ui.tokens import (
     APP_STYLE_LABELS,
     APPEARANCE_PRESET_LABELS,
+    RVL_BLUE,
     VideoStyleTokens,
+    color_palette,
     resolve_video_style_tokens,
+    surface,
 )
 
 
@@ -190,14 +193,14 @@ class PreferencesDialog(QDialog):
                 padding: 10px 8px 8px 8px;
             }}
             QComboBox QAbstractItemView {{
-                background-color: #181B24;
-                color: #FFFFFF;
+                background-color: {surface("#181B24")};
+                color: {tokens.text_primary};
                 border: 1px solid rgba(255, 255, 255, 36);
                 border-radius: 6px;
                 padding: 3px;
                 outline: 0;
                 selection-background-color: {tokens.accent};
-                selection-color: #FFFFFF;
+                selection-color: {tokens.accent_ink};
             }}
             """
         )
@@ -288,11 +291,13 @@ class PreferencesDialog(QDialog):
         swatch_row = QHBoxLayout()
         swatch_row.setSpacing(6)
         self._swatch_btns: dict[str, QPushButton] = {}
+        cp = color_palette()
+        auto = ("#FF3D9A", "#7C3AED") if cp.id == RVL_BLUE else cp.glow[:2]
         swatch_meta = (
-            ("auto", "Auto", "#FF3D9A", "#7C3AED"),
+            ("auto", "Auto", *auto),
             ("aurora", "Aurora", "#FF3D9A", "#FF8A3D"),
             ("lagoon", "Lagoon", "#22D3EE", "#1D4ED8"),
-            ("sunset_vice", "Sunset", "#FF6B5B", "#FBBF24"),
+            ("sunset_vice", "Sunset Vice", "#FF6B5B", "#FBBF24"),
         )
         for pid, label, c1, c2 in swatch_meta:
             sb = QPushButton(label)
@@ -377,7 +382,7 @@ class PreferencesDialog(QDialog):
         data_row.addWidget(btn_relocate)
 
         f.addRow("App style:", self.cmb_app_style)
-        f.addRow("Appearance Palette:", self.cmb_appearance)
+        f.addRow("Background Colors:", self.cmb_appearance)
         f.addRow("Theme Swatches:", swatch_row)
         f.addRow("", self.chk_reduce_transparency)
         f.addRow("", self.chk_reduce_motion)

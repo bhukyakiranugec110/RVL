@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from rvl.config.profiles import QUALITY_PROFILES
-from rvl.config.settings import HDR_GRADE_RANGES, AppConfig, hdr_grade_values
+from rvl.config.settings import HDR_GRADE_RANGES, AppConfig, hdr_grade_values, settle_video_look
 from rvl.engine.audiophile import build_audiophile_filters, dsd_direct_wanted, is_audiophile_active
 from rvl.engine.dll_loader import get_resource_path
 
@@ -421,6 +421,7 @@ def apply_quality_profile_to_config(cfg: AppConfig, profile_id: str) -> None:
         cfg.audio.bit_perfect = False
         if not cfg.audio.hdmi_passthrough:
             cfg.audio.wasapi_exclusive = False
+        settle_video_look(cfg.video)
 
 
 def discover_available_shaders(shaders_dir: Path | None, user_folder: str = "") -> list[Path]:
@@ -554,6 +555,19 @@ _PICTURE_RANGES: dict[str, tuple[float, float]] = {
     "room_gamma": (0.0, 0.2),  # not a slider: films look right a little darker in a dark room
 }
 _PICTURE_SETTINGS = {"local_contrast": "hdr_contrast_recovery"}
+# The panel's tuning, the room and the HDR look add less the closer the picture already is to these strengths.
+# A slider can go further, but effects piled on each other no longer turn faces orange or wash out bright clouds.
+_PICTURE_CAPS: dict[str, float] = {
+    "hdr_shadow_lift": 1.1,
+    "hdr_bright_boost": 1.3,
+    "local_contrast": 0.6,
+    "exposure_boost": 0.35,
+    "filmic_contrast": 0.42,
+    "vibrance": 0.6,
+    "adaptive_dr": 0.4,
+    "sharpen": 0.6,
+    "room_gamma": 0.2,
+}
 # How strong the HDR look is on a screen that gets no HDR signal: {HDR video?: {mode: strength}}
 HDR_LOOK_STRENGTH: dict[bool, dict[str, float]] = {
     False: {"passthrough": 0.5, "sdr_to_hdr": 1.0},
@@ -585,7 +599,8 @@ def picture_look(cfg: AppConfig, is_hdr_content: bool = False, colorspace_hint: 
             extra.append({k: x * strength for k, x in preset["hdr_look"].items()})
     for add in extra:
         for k, x in add.items():
-            look[k] += float(x)
+            x = float(x)
+            look[k] += x * max(0.0, 1.0 - max(0.0, look[k]) / _PICTURE_CAPS[k]) if x > 0.0 else x
     return {k: max(lo, min(hi, look[k])) for k, (lo, hi) in _PICTURE_RANGES.items()}
 
 

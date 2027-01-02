@@ -29,7 +29,7 @@ from rvl.engine.updater import (
     is_newer_version,
     launch_installer_and_prepare_restart,
 )
-from rvl.ui.tokens import main_button_qss, ui_font
+from rvl.ui.tokens import main_button_color, main_button_qss, small_text, surface, ui_font
 
 
 class UpdateDialog(QDialog):
@@ -55,11 +55,12 @@ class UpdateDialog(QDialog):
         self.setWindowTitle("Check for Updates — RVL")
         self.resize(520, 390)
         self.setStyleSheet(
+            f"QDialog {{ background-color: {surface('#141720')}; color: #FFFFFF; }}"
+            f"QPlainTextEdit {{ background-color: {surface('#0E1118', 0.3)}; }}"
+            f"QProgressBar::chunk {{ background-color: {main_button_color()}; border-radius: 5px; }}"
             """
-            QDialog { background-color: #141720; color: #FFFFFF; }
             QLabel { background: transparent; color: #FFFFFF; }
             QPlainTextEdit {
-                background-color: #0E1118;
                 color: #E2E8F0;
                 border: 1px solid rgba(255, 255, 255, 28);
                 border-radius: 8px;
@@ -76,7 +77,6 @@ class UpdateDialog(QDialog):
                 color: #FFFFFF;
                 font-size: 11px;
             }
-            QProgressBar::chunk { background-color: #2563EB; border-radius: 5px; }
             QPushButton {
                 background-color: rgba(255, 255, 255, 16);
                 color: #FFFFFF;
@@ -189,7 +189,7 @@ class UpdateDialog(QDialog):
             self.btn_install.setEnabled(bool(info.download_url))
         else:
             self.lbl_title.setText(f"RVL v{__version__} is up to date")
-            self.lbl_status.setStyleSheet("color: #93C5FD; font-size: 12px;")
+            self.lbl_status.setStyleSheet(f"color: {small_text('#93C5FD')}; font-size: 12px;")
             self.lbl_status.setText(f"Latest release on GitHub is v{info.version}.")
             self.btn_install.setEnabled(False)
 

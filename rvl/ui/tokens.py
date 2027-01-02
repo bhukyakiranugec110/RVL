@@ -36,11 +36,54 @@ APP_STYLE_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 APPEARANCE_PRESET_LABELS: tuple[tuple[str, str], ...] = (
-    ("auto", "Auto (From Album Art, Default)"),
+    ("auto", "Auto (Palette or Album Art, Default)"),
     ("aurora", "Aurora (Magenta · Violet · Ember)"),
     ("lagoon", "Lagoon (Cyan · Deep Blue · Mint)"),
     ("sunset_vice", "Sunset Vice (Coral · Pink · Gold)"),
 )
+
+
+@dataclass(frozen=True)
+class ColorPalette:
+    """One complete look. RVL Blue keeps every colour RVL was designed with; the others replace them all together."""
+
+    id: str
+    name: str
+    base: str  # window background
+    panel: str  # bars, menus, pop-ups and dialogs
+    accent: str  # highlight colour
+    second: str
+    text: str
+    ink: str  # text on top of the accent
+    small: str  # small coloured text, always at least 4.5:1 on the panel
+    glow: tuple[str, str, str, str]  # colour glow of the music screen; the home screen uses the first and third
+
+
+RVL_BLUE = "rvl_blue"
+COLOR_PALETTES: tuple[ColorPalette, ...] = (
+    ColorPalette(
+        RVL_BLUE, "RVL Blue", "#080A10", "#141620", "#38BDF8", "#6366F1", "#FFFFFF", "#FFFFFF", "#7DD3FC",
+        ("#1E3A5F", "#312E81", "#0F4C5C", "#1E293B"),
+    ),
+    ColorPalette(
+        "terracotta", "Terracotta", "#080719", "#15122B", "#D25A38", "#F0C88D", "#FFF4E0", "#060417", "#F0C88D",
+        ("#A33F24", "#3B1F4F", "#9C7340", "#221A4A"),
+    ),
+    ColorPalette(
+        "orange", "Orange", "#1E223D", "#2A2F52", "#F54F1B", "#E6D5B7", "#FFF8EC", "#14172B", "#E6D5B7",
+        ("#AB370E", "#343C70", "#8C7A58", "#262B4E"),
+    ),
+    ColorPalette(
+        "lime", "Lime", "#0B0F14", "#0B1A5C", "#D4F53C", "#2F5BFF", "#FFFFFF", "#0B0F14", "#D4F53C",
+        ("#2F5BFF", "#0B1A5C", "#7E9A1E", "#16308F"),
+    ),
+    ColorPalette(
+        "sunset", "Sunset", "#0E0A14", "#17111F", "#FF9E6B", "#F58CA8", "#FFF7F0", "#1A0F14", "#FF9E6B",
+        ("#C4683E", "#A84F6D", "#5A2E55", "#2E1830"),
+    ),
+)
+_IOS_BLUE = "#4FA3FF"  # RVL Blue's highlight in the iOS style
+_BUTTON_BLUE = "#2563EB"  # RVL Blue's main buttons
 
 
 @dataclass(frozen=True)
@@ -52,7 +95,10 @@ class VideoStyleTokens:
     effective_motion: bool
     is_light: bool
     accent: str
-    accent_secondary: str
+    accent_secondary: str  # the accent while the mouse is over it
+    accent_ink: str  # text on top of the accent
+    accent_text: str  # small coloured text on the panels
+    selected_bg: str  # chosen or pointed-at rows and pressed-in buttons
     # Surfaces (Qt rgba / hex)
     menubar_bg: str
     menubar_border: str
@@ -104,6 +150,10 @@ class LiquidThemePalette:
     blobs: tuple[str, str, str, str]
     accent: str
     accent_secondary: str
+    accent_ink: str  # icons on top of the accent
+    accent_text: str  # small coloured text
+    slider_fill: str
+    home_glow: tuple[str, str]
     text_primary: str
     text_secondary: str
     text_muted: str
@@ -125,10 +175,10 @@ class LiquidThemePalette:
 _PRESET_SEEDS: dict[str, dict[str, object]] = {
     "auto": {
         "is_light": False,
-        "canvas_base": "#080A10",
-        "blobs": ("#1E3A5F", "#312E81", "#0F4C5C", "#1E293B"),
-        "accent": "#38BDF8",
-        "accent_secondary": "#6366F1",
+        "canvas_base": COLOR_PALETTES[0].base,
+        "blobs": COLOR_PALETTES[0].glow,
+        "accent": COLOR_PALETTES[0].accent,
+        "accent_secondary": COLOR_PALETTES[0].second,
     },
     "aurora": {
         "is_light": False,
@@ -222,9 +272,10 @@ def set_force_transparency(on: bool) -> None:
 
 _accent_choice = ""
 _glass_solidity = 30
+_palette = COLOR_PALETTES[0]
 
 ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
-    ("RVL Blue", ""),
+    ("Use the Palette's Color", ""),
     ("Same as Windows", "windows"),
     ("Violet", "#A78BFA"),
     ("Pink", "#F472B6"),
@@ -237,15 +288,76 @@ ACCENT_PRESETS: tuple[tuple[str, str], ...] = (
 )
 
 
-def set_look_choices(accent: str, glass_solidity: int) -> None:
-    """User choices for the highlight colour and for how solid RVL's glass is (0 clearest .. 100 solid)."""
-    global _accent_choice, _glass_solidity
+def set_look_choices(accent: str, glass_solidity: int, palette: str = RVL_BLUE) -> None:
+    """User choices: own highlight colour ("" = the palette's), how solid the glass is (0 .. 100) and the palette."""
+    global _accent_choice, _glass_solidity, _palette
     _accent_choice, _glass_solidity = str(accent or ""), max(0, min(100, int(glass_solidity)))
+    _palette = palette_by_id(palette)
+
+
+def palette_by_id(palette_id: str) -> ColorPalette:
+    """The palette with this name; RVL Blue when the name is not known."""
+    return next((p for p in COLOR_PALETTES if p.id == palette_id), COLOR_PALETTES[0])
+
+
+def color_palette() -> ColorPalette:
+    """The palette in use."""
+    return _palette
+
+
+def _mix(a: QColor, b: QColor, t: float) -> QColor:
+    return QColor(*(round(x + (y - x) * t) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+
+
+_RGBA_RE = re.compile(r"rgba?\((\d+), *(\d+), *(\d+)(?:, *(\d+))?\)")
+
+
+def surface(designed: str, lift: float = 1.0, *, over_video: bool = False) -> str:
+    """A dark background colour ("#RRGGBB" or "rgba(r, g, b, a)") in the palette in use; RVL Blue returns it as it is.
+
+    ``lift`` goes from the palette's window background (0) to its panel colour (1). Over a playing video the colour
+    stays close to RVL's neutral glass, so the panels do not change how the picture looks.
+    """
+    if _palette.id == RVL_BLUE:
+        return designed
+    m = _RGBA_RE.fullmatch(designed)
+    old = QColor(*(int(v) for v in m.groups()[:3])) if m else QColor(designed)
+    new = _mix(QColor(_palette.base), QColor(_palette.panel), lift)
+    if over_video:
+        h, s, _l, _a = new.getHslF()
+        new = _mix(old, QColor.fromHslF(max(0.0, h), s, old.lightnessF()), 0.35)
+    if m and m.group(4) is not None:
+        return f"rgba({new.red()}, {new.green()}, {new.blue()}, {m.group(4)})"
+    return new.name().upper()
+
+
+def small_text(designed: str) -> str:
+    """Small coloured text: as designed in RVL Blue. In the others the user's own highlight where it is easy to read
+    on the panels, else the palette's readable colour."""
+    if _palette.id == RVL_BLUE:
+        return designed
+    own = accent_hex() if _accent_choice else ""
+    return own if own and contrast(own, _palette.panel) >= 5.5 else _palette.small
+
+
+def hint_text(designed: str = "#94A3B8") -> str:
+    """Quiet grey notes: RVL's blue-grey, or the palette's own text colour at reduced strength."""
+    return designed if _palette.id == RVL_BLUE else f"#B4{_palette.text[1:]}"
+
+
+def home_hint_color() -> str:
+    """The line under the logo on the home screen."""
+    return "#B8B2CC" if _palette.id == RVL_BLUE else f"#D2{_palette.text[1:]}"
+
+
+def palette_accent(app_style: str = "windows") -> str:
+    """The palette's own highlight colour, whatever the user picked on top of it."""
+    return _IOS_BLUE if _palette.id == RVL_BLUE and app_style == "ios" else _palette.accent
 
 
 def accent_hex(app_style: str = "windows") -> str:
     """The highlight colour in use, lightened where needed so it stays visible on dark panels."""
-    base = "#4FA3FF" if app_style == "ios" else "#38BDF8"
+    base = palette_accent(app_style)
     pick = _accent_choice
     if pick == "windows":
         from rvl.engine.win32_display import get_windows_accent_hex
@@ -259,20 +371,57 @@ def accent_hex(app_style: str = "windows") -> str:
     return c.name().upper()
 
 
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast between two solid colours (1 .. 21)."""
+
+    def lum(c: QColor) -> float:
+        r, g, b = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c.getRgbF()[:3])
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    hi, lo = sorted((lum(QColor(a)), lum(QColor(b))), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def accent_ink(accent: str) -> str:
     """Text colour on top of the highlight colour: white, or dark ink on light choices such as Gold and Silver."""
+    own = next((p for p in COLOR_PALETTES if p.accent == accent.upper()), None)
+    if own is not None:
+        return own.ink
+    if _palette.id != RVL_BLUE:
+        return max(("#FFFFFF", _palette.ink), key=lambda ink: contrast(ink, accent))
     c = QColor(accent)
     light = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) / 255.0
-    return "#0B1220" if light > 0.66 and accent.upper() != "#38BDF8" else "#FFFFFF"
+    return "#0B1220" if light > 0.66 else "#FFFFFF"
+
+
+def accent_css(alpha: int, app_style: str = "windows") -> str:
+    """The highlight colour as a see-through fill."""
+    c = QColor(accent_hex(app_style))
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
+
+
+def _hover(accent: str) -> str:
+    return QColor(accent).lighter(112).name()
+
+
+def switch_colors() -> tuple[str, str]:
+    """An on/off switch that is on: its colour and its knob. Green in RVL Blue, the highlight colour in the others."""
+    if _palette.id == RVL_BLUE:
+        return "#34C759", "#FFFFFF"
+    return accent_hex(), accent_ink(accent_hex())
+
+
+def main_button_color(app_style: str = "windows") -> str:
+    """Colour of main buttons: RVL's button blue, or the highlight colour of the palette or the user."""
+    return _BUTTON_BLUE if _palette.id == RVL_BLUE and not _accent_choice else accent_hex(app_style)
 
 
 def main_button_qss(selector: str, app_style: str = "windows", extra: str = "") -> str:
-    """Style of the one main button in a window: RVL blue, or the chosen highlight colour."""
-    bg = accent_hex(app_style) if _accent_choice else "#2563EB"
-    hover = QColor(bg).lighter(112).name()
+    """Style of the one main button in a window."""
+    bg = main_button_color(app_style)
     return (
         f"{selector} {{ background-color: {bg}; color: {accent_ink(bg)}; border: 1px solid rgba(255, 255, 255, 95); font-weight: 600; {extra} }}"
-        f"{selector}:hover {{ background-color: {hover}; }}"
+        f"{selector}:hover {{ background-color: {_hover(bg)}; }}"
     )
 
 
@@ -321,6 +470,7 @@ def resolve_video_style_tokens(
     backdrop: str = "acrylic",
     os_transparency: bool | None = None,
     os_reduced_motion: bool | None = None,
+    over_video: bool = False,
 ) -> VideoStyleTokens:
     """Resolve unified material tokens for Part A (Windows) and Part B (iOS Liquid Glass)."""
     style = "ios" if str(app_style or "").strip().lower() == "ios" else "windows"
@@ -333,26 +483,33 @@ def resolve_video_style_tokens(
     eff_trans = (not bool(reduce_transparency)) and os_trans and (bd != "none")
     eff_motion = (not bool(reduce_motion)) and (not os_red_mot)
     light = False  # RVL is dark-only
-    solid_fallback = "rgba(22, 24, 32, 244)"
+    plain = _palette.id == RVL_BLUE
+    solid_fallback = surface("rgba(22, 24, 32, 244)")
     is_acrylic = bd == "acrylic"
 
     def ink(a: int) -> str:
         return f"rgba(255, 255, 255, {a})"
 
-    text_primary, text_secondary, text_muted = "#FFFFFF", "#D8FFFFFF", "#9EFFFFFF"
+    text = _palette.text
+    text_primary, text_secondary, text_muted = text, f"#D8{text[1:]}", f"#{'9E' if plain else 'B4'}{text[1:]}"
     shadow = "rgba(0, 0, 0, 115)"
 
-    def glass(mica_rgba: str, acrylic_rgba: str) -> str:
+    def glass(mica_rgba: str, acrylic_rgba: str, lift: float = 1.0) -> str:
         if not eff_trans:
             return solid_fallback
         rgb, a = (acrylic_rgba if is_acrylic else mica_rgba).rstrip(")").rsplit(",", 1)
+        alpha = int(a)
         if bd == "frost":
             # Milky tint over the picture that rvl_frost.glsl has already blurred and dimmed
-            return f"rgba(44, 51, 66, {glass_alpha(int(a) * 3 // 4)})"
-        return f"{rgb}, {glass_alpha(int(a))})"
+            rgb, alpha = "rgba(44, 51, 66", alpha * 3 // 4
+        return surface(f"{rgb}, {glass_alpha(alpha)})", lift, over_video=over_video)
 
     blur_mode = "clear" if eff_trans else "none"
     accent = accent_hex(style)
+    hover = _BUTTON_BLUE if plain else _hover(accent)
+    accent_text = small_text(accent)
+    dialog_bg = surface("rgba(20, 23, 32, 255)") if eff_trans else solid_fallback
+    dialog_bg_bot = surface("rgba(16, 18, 26, 255)", 0.7) if eff_trans else solid_fallback
 
     if style == "ios":
         return VideoStyleTokens(
@@ -361,12 +518,15 @@ def resolve_video_style_tokens(
             effective_motion=eff_motion,
             is_light=light,
             accent=accent,
-            accent_secondary="#2563EB",
+            accent_secondary=hover,
+            accent_ink=accent_ink(accent),
+            accent_text=accent_text,
+            selected_bg=ink(28) if plain else accent_css(74, style),
             menubar_bg=glass("rgba(22, 24, 34, 128)", "rgba(10, 12, 16, 48)"),
             menubar_border="rgba(255, 255, 255, 22)" if eff_trans else "rgba(255, 255, 255, 18)",
             menubar_hover_bg=ink(26),
             bar_bg=glass("rgba(24, 26, 36, 138)", "rgba(10, 12, 16, 68)"),
-            bar_bg_bot=glass("rgba(14, 16, 24, 152)", "rgba(6, 8, 12, 86)"),
+            bar_bg_bot=glass("rgba(14, 16, 24, 152)", "rgba(6, 8, 12, 86)", 0.7),
             bar_border="rgba(255, 255, 255, 26)" if eff_trans else "rgba(255, 255, 255, 20)",
             bar_highlight="rgba(255, 255, 255, 38)",
             bar_radius=30,
@@ -377,13 +537,13 @@ def resolve_video_style_tokens(
             chip_bg=ink(16),
             chip_border=ink(36),
             menu_bg=glass("rgba(24, 26, 36, 156)", "rgba(12, 14, 18, 84)"),
-            menu_bg_bot=glass("rgba(16, 18, 26, 166)", "rgba(8, 10, 14, 96)"),
+            menu_bg_bot=glass("rgba(16, 18, 26, 166)", "rgba(8, 10, 14, 96)", 0.7),
             menu_border="rgba(255, 255, 255, 28)",
             menu_radius=22,
             menu_hover_bg=ink(28),
             menu_sep=ink(24),
-            dialog_bg="rgba(20, 23, 32, 255)" if eff_trans else solid_fallback,
-            dialog_bg_bot="rgba(16, 18, 26, 255)" if eff_trans else solid_fallback,
+            dialog_bg=dialog_bg,
+            dialog_bg_bot=dialog_bg_bot,
             dialog_border="rgba(255, 255, 255, 32)",
             dialog_radius=34,
             section_bg=ink(10),
@@ -409,12 +569,15 @@ def resolve_video_style_tokens(
         effective_motion=eff_motion,
         is_light=light,
         accent=accent,
-        accent_secondary="#2563EB",
+        accent_secondary=hover,
+        accent_ink=accent_ink(accent),
+        accent_text=accent_text,
+        selected_bg=ink(24) if plain else accent_css(74, style),
         menubar_bg=glass("rgba(24, 26, 36, 132)", "rgba(10, 12, 16, 46)"),
         menubar_border="rgba(255, 255, 255, 18)",
         menubar_hover_bg=ink(22),
         bar_bg=glass("rgba(24, 26, 36, 148)", "rgba(10, 12, 16, 72)"),
-        bar_bg_bot=glass("rgba(18, 20, 28, 158)", "rgba(8, 10, 14, 88)"),
+        bar_bg_bot=glass("rgba(18, 20, 28, 158)", "rgba(8, 10, 14, 88)", 0.7),
         bar_border="rgba(255, 255, 255, 26)",
         bar_highlight=ink(28),
         bar_radius=8,
@@ -425,13 +588,13 @@ def resolve_video_style_tokens(
         chip_bg=ink(14),
         chip_border=ink(32),
         menu_bg=glass("rgba(24, 26, 36, 162)", "rgba(12, 14, 18, 86)"),
-        menu_bg_bot=glass("rgba(18, 20, 28, 172)", "rgba(8, 10, 14, 98)"),
+        menu_bg_bot=glass("rgba(18, 20, 28, 172)", "rgba(8, 10, 14, 98)", 0.7),
         menu_border=ink(28),
         menu_radius=8,
         menu_hover_bg=ink(24),
         menu_sep=ink(22),
-        dialog_bg="rgba(20, 23, 32, 255)" if eff_trans else solid_fallback,
-        dialog_bg_bot="rgba(16, 18, 26, 255)" if eff_trans else solid_fallback,
+        dialog_bg=dialog_bg,
+        dialog_bg_bot=dialog_bg_bot,
         dialog_border=ink(32),
         dialog_radius=10,
         section_bg=ink(8),
@@ -446,15 +609,16 @@ def resolve_video_style_tokens(
         shadow_rgba=shadow,
         text_primary=text_primary,
         text_secondary=text_secondary,
-        text_muted="#99FFFFFF",
+        text_muted="#99FFFFFF" if plain else text_muted,
         solid_fallback_rgba=solid_fallback,
     )
 
 
 def glass_ink(is_light: bool, alpha: int = 255) -> QColor:
     """Foreground colour for strokes/text painted on glass: near-black in light mode, white in dark."""
-    a = max(0, min(255, int(alpha)))
-    return QColor(15, 17, 21, a) if is_light else QColor(255, 255, 255, a)
+    c = QColor(15, 17, 21) if is_light else QColor(_palette.text)
+    c.setAlpha(max(0, min(255, int(alpha))))
+    return c
 
 
 def glass_ink_css(is_light: bool, alpha: int = 255) -> str:
@@ -462,7 +626,7 @@ def glass_ink_css(is_light: bool, alpha: int = 255) -> str:
     return f"rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()})"
 
 
-def _pick_vivid_accent(blobs: list[str], fallback: str = "#38BDF8") -> str:
+def _pick_vivid_accent(blobs: list[str], fallback: str = COLOR_PALETTES[0].accent) -> str:
     for hx in blobs:
         c = QColor(hx)
         if c.isValid() and c.saturationF() >= 0.25 and c.lightnessF() >= 0.35:
@@ -478,7 +642,11 @@ def resolve_liquid_palette(
     reduce_transparency: bool = False,
     reduce_motion: bool = False,
 ) -> LiquidThemePalette:
-    """Build complete runtime Liquid Glass palette from preset, optional album art colors & accessibility flags."""
+    """Build complete runtime Liquid Glass palette from preset, optional album art colors & accessibility flags.
+
+    "auto" follows the album art in RVL Blue and the colour palette in every other palette. A glow the user picked
+    (any other preset) always stays.
+    """
     pid = preset_id if preset_id in _PRESET_SEEDS else "auto"
     seed = _PRESET_SEEDS[pid]
     is_light = bool(seed["is_light"])
@@ -494,6 +662,17 @@ def resolve_liquid_palette(
         # Keep 'auto' foreground controls crisp white/silver (Apple Music dark glass, zero pink UI flood)
         accent = "#FFFFFF"
         accent_sec = "#CBD5E1"
+        home_glow = ("#1E293B", "#0F172A")
+    else:
+        home_glow = (accent, accent_sec)
+    on_accent, accent_text, slider_fill, text = ("#0F172A" if pid == "auto" else "#FFFFFF"), accent, "#FFFFFF", "FFFFFF"
+
+    if _palette.id != RVL_BLUE:
+        accent = accent_hex()
+        on_accent, accent_text, slider_fill, text = accent_ink(accent), small_text(accent), accent, _palette.text[1:]
+        accent_sec = QColor(accent).lighter(114).name() if on_accent != "#FFFFFF" else QColor(accent).darker(125).name()
+        if pid == "auto":
+            pid, base, blobs, home_glow = _palette.id, _palette.base, _palette.glow, (_palette.glow[0], _palette.glow[2])
 
     eff_reduce_motion = bool(reduce_motion or os_prefers_reduced_motion())
 
@@ -507,6 +686,10 @@ def resolve_liquid_palette(
             blobs=blobs,
             accent=accent,
             accent_secondary=accent_sec,
+            accent_ink=on_accent,
+            accent_text=accent_text,
+            slider_fill=accent,
+            home_glow=home_glow,
             text_primary="#111827",
             text_secondary="#374151",
             text_muted="#4B5563",
@@ -533,19 +716,23 @@ def resolve_liquid_palette(
         blobs=blobs,
         accent=accent,
         accent_secondary=accent_sec,
-        text_primary="#FFFFFF",
-        text_secondary="#D2FFFFFF",
-        text_muted="#A6FFFFFF",
-        glass_reg_top="#141620" if reduce_transparency else "rgba(255, 255, 255, 16)",
-        glass_reg_mid="#141620" if reduce_transparency else "rgba(255, 255, 255, 6)",
-        glass_reg_bot="#141620" if reduce_transparency else "rgba(255, 255, 255, 10)",
+        accent_ink=on_accent,
+        accent_text=accent_text,
+        slider_fill=slider_fill,
+        home_glow=home_glow,
+        text_primary=f"#{text}",
+        text_secondary=f"#D2{text}",
+        text_muted=f"#A6{text}",
+        glass_reg_top=surface("#141620") if reduce_transparency else "rgba(255, 255, 255, 16)",
+        glass_reg_mid=surface("#141620") if reduce_transparency else "rgba(255, 255, 255, 6)",
+        glass_reg_bot=surface("#141620") if reduce_transparency else "rgba(255, 255, 255, 10)",
         glass_reg_border="rgba(255, 255, 255, 34)",
         glass_reg_highlight="rgba(255, 255, 255, 76)",
-        glass_clear_bg="#181B28" if reduce_transparency else "rgba(255, 255, 255, 12)",
+        glass_clear_bg=surface("#181B28") if reduce_transparency else "rgba(255, 255, 255, 12)",
         glass_clear_border="rgba(255, 255, 255, 36)",
-        glass_dim_bg="rgba(12, 14, 22, 214)" if reduce_transparency else "rgba(12, 14, 22, 118)",
+        glass_dim_bg=surface("rgba(12, 14, 22, 214)" if reduce_transparency else "rgba(12, 14, 22, 118)"),
         glass_dim_border="rgba(255, 255, 255, 44)",
-        solid_panel_bg="#141620",
+        solid_panel_bg=surface("#141620"),
         pill_active_bg="rgba(255, 255, 255, 46)",
         shadow_rgba="rgba(0, 0, 0, 92)",
     )

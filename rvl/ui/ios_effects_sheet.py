@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from rvl.config.profiles import QUALITY_PROFILES
-from rvl.config.settings import AppConfig, apply_hdr_grade_preset
+from rvl.config.settings import AppConfig, apply_hdr_grade_preset, pick_video_look, settle_video_look
+from rvl.config.video_looks import REFERENCE
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import TONE_MAPPING_LABELS, VALID_GAMUT_MODES, VALID_SCALERS, VALID_TONE_MAPPINGS, apply_quality_profile_to_config
 from rvl.engine.display_profiler import PANEL_CLASS_LABELS
@@ -30,8 +31,21 @@ from rvl.ui.dialogs.effects_dialog import EffectsDialog
 from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
 from rvl.ui.frost import mark_frosted
 from rvl.ui.icons import line_icon
+from rvl.ui.look_picker import choose_look, fill_look_combo
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome
-from rvl.ui.tokens import VideoStyleTokens, accent_ink, resolve_video_style_tokens, ui_font
+from rvl.ui.tokens import (
+    RVL_BLUE,
+    VideoStyleTokens,
+    accent_ink,
+    color_palette,
+    hint_text,
+    main_button_color,
+    resolve_video_style_tokens,
+    small_text,
+    surface,
+    switch_colors,
+    ui_font,
+)
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
@@ -82,16 +96,15 @@ class _IosToggleSwitch(QPushButton):
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         t = self._knob_pos
         sw = QRectF(float(self.width()) - 46.0, (float(self.height()) - 24.0) * 0.5, 44.0, 24.0)
-        # Smooth blend from translucent white (off) to iOS green #34C759 (on)
-        r = int(round(255 + (52 - 255) * t))
-        g = int(round(255 + (199 - 255) * t))
-        b = int(round(255 + (89 - 255) * t))
+        # Smooth blend from translucent white (off) to the switch colour (on)
+        on, knob = (QColor(c) for c in switch_colors())
+        r, g, b = (int(round(255 + (v - 255) * t)) for v in on.getRgb()[:3])
         a = int(round(48 + (255 - 48) * t))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(r, g, b, a))
         p.drawRoundedRect(sw, 12.0, 12.0)
         tx = (sw.left() + 3.0) + (sw.width() - 24.0) * t
-        p.setBrush(QColor("#FFFFFF"))
+        p.setBrush(QColor(*(int(round(255 + (v - 255) * t)) for v in knob.getRgb()[:3])))
         p.drawEllipse(QRectF(tx, sw.top() + 3.0, 18.0, 18.0))
         p.setFont(ui_font(12, QFont.Weight.Medium))
         p.setPen(QColor("#FFFFFF"))
@@ -406,6 +419,18 @@ class IosEffectsSheet(QDialog):
         pl.addLayout(hw_col, 1)
         lay.addWidget(c_prof)
 
+        c_look = _glass_card(page)
+        kl = QHBoxLayout(c_look)
+        kl.setContentsMargins(16, 10, 16, 10)
+        kl.setSpacing(16)
+        k_lbl = QLabel("Video profile")
+        k_lbl.setStyleSheet(p_lbl.styleSheet())
+        self.cmb_look = QComboBox()
+        self.cmb_look.activated.connect(self._apply_look)
+        kl.addWidget(k_lbl)
+        kl.addWidget(self.cmb_look, 1)
+        lay.addWidget(c_look)
+
         # 2b. Detected Display & Theatre Tuning card
         c_disp = _glass_card(page)
         dl = QVBoxLayout(c_disp)
@@ -413,7 +438,6 @@ class IosEffectsSheet(QDialog):
         dl.setSpacing(8)
         self.lbl_disp_summary = QLabel("Detecting display...")
         self.lbl_disp_summary.setWordWrap(True)
-        self.lbl_disp_summary.setStyleSheet("color: #7DD3FC; font-size: 11px; font-weight: 600;")
         dl.addWidget(self.lbl_disp_summary)
         d_row = QHBoxLayout()
         d_row.setSpacing(10)
@@ -449,7 +473,6 @@ class IosEffectsSheet(QDialog):
         hl.addWidget(self.seg_hdr)
         self.lbl_picture_mode = QLabel("")
         self.lbl_picture_mode.setWordWrap(True)
-        self.lbl_picture_mode.setStyleSheet("color: #7DD3FC; font-size: 11px; font-weight: 600;")
         hl.addWidget(self.lbl_picture_mode)
 
         # 4-column grid of the 8 dropdowns with labels above
@@ -591,8 +614,15 @@ class IosEffectsSheet(QDialog):
 
     def _apply_control_styles(self) -> None:
         acc, ink = self._tokens.accent, accent_ink(self._tokens.accent)
-        self._styled_accent = acc
-        end = "#2563EB" if acc == "#4FA3FF" else QColor(acc).darker(135).name()
+        self._styled_for = (acc, color_palette().id)
+        for lbl in (self.lbl_disp_summary, self.lbl_picture_mode):
+            lbl.setStyleSheet(f"color: {small_text('#7DD3FC')}; font-size: 11px; font-weight: 600;")
+        if main_button_color("ios") != acc:
+            end = main_button_color("ios")
+        elif color_palette().id != RVL_BLUE and ink != "#FFFFFF":
+            end = self._tokens.accent_secondary  # dark text needs the lighter end
+        else:
+            end = QColor(acc).darker(135).name()
         self.btn_done.setStyleSheet(
             f"QPushButton {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {acc},stop:1 {end}); "
             f"border: 1px solid rgba(255,255,255,95); border-radius: 18px; color: {ink}; padding: 0 22px; font-weight: 700; }}"
@@ -609,7 +639,7 @@ class IosEffectsSheet(QDialog):
                 font-size: 12px;
             }
             QComboBox QAbstractItemView {
-                background-color: #181B24;
+                background-color: @LIST@;
                 border: 1px solid rgba(255, 255, 255, 36);
                 border-radius: 10px;
                 padding: 3px;
@@ -622,7 +652,8 @@ class IosEffectsSheet(QDialog):
             QSlider::sub-page:horizontal { background: @ACCENT@; border-radius: 2px; }
             QSlider::handle:horizontal { background: #FFFFFF; border: none; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }
             QLabel { color: #FFFFFF; background: transparent; border: none; }
-            """.replace("@ACCENT@", acc).replace("@INK@", ink)
+            QLabel[quiet="true"] { color: @HINT@; }
+            """.replace("@ACCENT@", acc).replace("@INK@", ink).replace("@LIST@", surface("#181B24")).replace("@HINT@", hint_text())
         )
 
     def _select_tab(self, idx: int) -> None:
@@ -695,6 +726,7 @@ class IosEffectsSheet(QDialog):
             self._set_combo(self.cmb_disp_panel, str(getattr(v, "display_panel_override", "auto") or "auto"))
             self._set_combo(self.cmb_disp_room, str(getattr(v, "viewing_room", "normal") or "normal"))
             self.seg_profile.set_value(v.profile if v.profile in ("low_power", "balanced", "high_quality", "ultra") else "high_quality")
+            fill_look_combo(self.cmb_look, v, getattr(self.mpv_ctrl, "video_kind", ""))
             self._set_combo(self.cmb_hwdec, v.hwdec)
             self.seg_hdr.set_value(v.hdr_mode)
             self._set_combo(self.cmb_tonemap, v.tone_mapping)
@@ -732,6 +764,11 @@ class IosEffectsSheet(QDialog):
             self.refresh_from_config()
             self.mpv_ctrl.apply_config(self.config)
             self.config_applied.emit()
+
+    def _apply_look(self) -> None:
+        if not self._loading and choose_look(self.config.video, self.cmb_look.currentData()):
+            self.config_applied.emit()
+            self.refresh_from_config()
 
     def _apply_video(self) -> None:
         if self._loading:
@@ -771,6 +808,8 @@ class IosEffectsSheet(QDialog):
         v.cscale = str(self.cmb_cscale.currentData() or "spline36")
         v.dscale = str(self.cmb_dscale.currentData() or "mitchell")
         self.lbl_nr_chips.setText(f"NR: {v.noise_reduction.title()}  ·  Scale: {v.scale}")
+        settle_video_look(v)
+        fill_look_combo(self.cmb_look, v, getattr(self.mpv_ctrl, "video_kind", ""))
         self.mpv_ctrl.apply_config(self.config)
         self.sync_hdr_controls()
         self.config_applied.emit()
@@ -834,7 +873,7 @@ class IosEffectsSheet(QDialog):
         v.adaptive_dr = 0.0
         v.sharpen = 0.0
         v.deband = False
-        v.color_profile_name = "Original / Reference"
+        pick_video_look(v, REFERENCE)
         v.icc_profile_auto = False
         self.refresh_from_config()
         self.mpv_ctrl.apply_config(self.config)
@@ -867,7 +906,7 @@ class IosEffectsSheet(QDialog):
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         self._tokens = tokens
         self.shell.set_video_tokens(tokens)
-        if tokens.accent != self._styled_accent:
+        if (tokens.accent, color_palette().id) != self._styled_for:
             self._apply_control_styles()
         self.tgl_icc.set_motion_enabled(tokens.effective_motion)
         if hasattr(self._backing_dlg, "apply_video_tokens"):

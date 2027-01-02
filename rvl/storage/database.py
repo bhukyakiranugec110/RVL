@@ -613,9 +613,15 @@ class RvlDatabase:
 
     # --- Per-file settings ---
 
+    _FILE_CHOICES = ("audio_profile_override", "video_kind")  # what the user chose for this one file
+
     def save_per_file_settings(self, path: str, data: dict[str, Any]) -> None:
         if not path:
             return
+        overrides = dict(data.get("overrides") or {})
+        for key in self._FILE_CHOICES:
+            if data.get(key):
+                overrides[key] = str(data[key])
         with self._lock:
             self._conn.execute(
                 """
@@ -652,7 +658,7 @@ class RvlDatabase:
                     str(data.get("aspect", "auto")),
                     int(data.get("rotate", 0)),
                     float(data.get("speed", 1.0)),
-                    json.dumps(data.get("overrides", {})),
+                    json.dumps(overrides),
                     time.time(),
                 ),
             )
@@ -668,6 +674,8 @@ class RvlDatabase:
                 out["overrides"] = json.loads(out.pop("overrides_json", "{}") or "{}")
             except Exception:
                 out["overrides"] = {}
+            for key in self._FILE_CHOICES:
+                out[key] = str(out["overrides"].get(key, "") or "")
             return out
 
     def delete_per_file_settings(self, path: str) -> None:

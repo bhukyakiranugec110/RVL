@@ -47,6 +47,7 @@ from rvl.ui.liquid_glass import (
     GlassVolumeSlider,
     LiquidMeshBackdrop,
     WindowButtons,
+    is_white_like,
 )
 from rvl.ui.lyrics_focus_view import ImmersiveLyricsFocusView
 from rvl.ui.lyrics_widget import SyncedLyricsWidget
@@ -55,15 +56,18 @@ from rvl.ui.music_seekbar import GlowSeekbar, SlimSeekbar
 from rvl.ui.seek_slider import format_timestamp
 from rvl.ui.tokens import (
     RADIUS_PILL,
+    RVL_BLUE,
     SPACE_8,
     SPACE_12,
     SPACE_16,
     LiquidThemePalette,
+    color_palette,
     resolve_liquid_palette,
     short_codec_name,
     split_song_title_and_subtitle,
     ui_font,
 )
+from rvl.ui.transport_keys import TIP_BACK, TIP_FORWARD, TIP_NEXT, TIP_PREV, name_key, wire_back_and_forward
 from rvl.ui.vinyl_cover import HeroCoverWidget
 
 
@@ -89,6 +93,7 @@ class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._accent = QColor("#FFFFFF")
         self._accent2 = QColor("#CBD5E1")
+        self._ink = QColor("#0F172A")
         self._pressed = False
 
     def set_palette_tokens(self, pal: LiquidThemePalette) -> None:
@@ -98,6 +103,7 @@ class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
             self._accent = c1
         if c2.isValid():
             self._accent2 = c2
+        self._ink = QColor(pal.accent_ink)
         self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -120,7 +126,7 @@ class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
             p.scale(0.96, 0.96)
             p.translate(-w * 0.5, -h * 0.5)
 
-        is_white_mode = self._accent.lightnessF() > 0.72
+        is_white_mode = is_white_like(self._accent)
         rect = QRectF(3.0, 3.0, w - 6.0, h - 6.0)
         glow = QColor(self._accent)
         glow.setAlpha(46 if is_white_mode else 105)
@@ -148,7 +154,7 @@ class _LiquidPlayPauseButton(AnimatedPlayPauseButton):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 145 if is_white_mode else 128), 1.1))
         p.drawEllipse(rect)
-        glyph_c = QColor("#0F172A") if is_white_mode else QColor("#FFFFFF")
+        glyph_c = self._ink
         self._paint_morph_glyph(p, scale_factor=1.0, glyph_color=glyph_c)
         p.end()
 
@@ -323,6 +329,9 @@ class AudioOnlyView(QWidget):
     play_pause_requested = Signal()
     prev_requested = Signal()
     next_requested = Signal()
+    chapter_requested = Signal(int)  # -1 back, 1 forward
+    wind_started = Signal(int)
+    wind_ended = Signal()
     seek_requested = Signal(float)
     volume_changed = Signal(int)
     mute_toggled = Signal()
@@ -466,6 +475,9 @@ class AudioOnlyView(QWidget):
         self.lyrics_focus_view.play_pause_requested.connect(self.play_pause_requested.emit)
         self.lyrics_focus_view.prev_requested.connect(self.prev_requested.emit)
         self.lyrics_focus_view.next_requested.connect(self.next_requested.emit)
+        self.lyrics_focus_view.chapter_requested.connect(self.chapter_requested.emit)
+        self.lyrics_focus_view.wind_started.connect(self.wind_started.emit)
+        self.lyrics_focus_view.wind_ended.connect(self.wind_ended.emit)
         self.lyrics_focus_view.seek_requested.connect(self.seek_requested.emit)
         self.lyrics_focus_view.sync_offset_changed.connect(self.lyrics_offset_changed.emit)
         self.lyrics_focus_view.exit_requested.connect(lambda: self._set_focus_mode(False))
@@ -775,16 +787,21 @@ class AudioOnlyView(QWidget):
         self.btn_shuffle = icon_btn("shuffle", "Shuffle")
         self.btn_shuffle.setCheckable(True)
         self.btn_shuffle.toggled.connect(self.shuffle_toggled.emit)
-        self.btn_prev = icon_btn("prev", "Previous Track (P)", 42, 20)
+        self.btn_prev = icon_btn("prev", TIP_PREV, 42, 20)
         self.btn_prev.clicked.connect(self.prev_requested.emit)
         self.btn_play = _LiquidPlayPauseButton(self.transport_capsule)
         self.btn_play.setToolTip("Play / Pause (Space)")
         self.btn_play.clicked.connect(self.play_pause_requested.emit)
-        self.btn_next = icon_btn("next", "Next Track (N)", 42, 20)
+        self.btn_back = icon_btn("rewind", TIP_BACK, 42, 21)
+        self.btn_forward = icon_btn("forward", TIP_FORWARD, 42, 21)
+        self.hold_keys = wire_back_and_forward(self, self.btn_back, self.btn_forward, self.chapter_requested)
+        self.btn_next = icon_btn("next", TIP_NEXT, 42, 20)
+        for b in (self.btn_prev, self.btn_back, self.btn_forward, self.btn_next):
+            name_key(b, b.toolTip())
         self.btn_next.clicked.connect(self.next_requested.emit)
         self.btn_repeat = icon_btn("repeat", "Repeat: Off")
         self.btn_repeat.clicked.connect(self.repeat_cycled.emit)
-        for b in (self.btn_shuffle, self.btn_prev, self.btn_play, self.btn_next, self.btn_repeat):
+        for b in (self.btn_shuffle, self.btn_play, self.btn_prev, self.btn_back, self.btn_forward, self.btn_next, self.btn_repeat):
             tl.addWidget(b)
 
         self.volume_capsule = QWidget()
@@ -906,7 +923,11 @@ class AudioOnlyView(QWidget):
         self.seek_row.setVisible(browsing)
 
         # Volume takes what is left of its third of the bar
-        side_w = (w - SPACE_12 * 6 - 258) // 2
+        tight = w < 900
+        for b in (self.btn_prev, self.btn_back, self.btn_forward, self.btn_next):
+            b.setFixedSize(*((34, 38) if tight else (42, 42)))
+        self.transport_capsule.layout().setSpacing(2 if tight else SPACE_8)
+        side_w = (w - SPACE_12 * 6 - self.transport_capsule.sizeHint().width()) // 2
         show_pct = side_w >= 260
         self.lbl_vol.setVisible(show_pct)
         fixed = 36 + 8 + (44 if show_pct else 0) + (0 if browsing else 40)
@@ -978,7 +999,7 @@ class AudioOnlyView(QWidget):
             self.btn_sidebar_toggle, self.btn_home, self.btn_open, self.device_pill, self.btn_sleep, self.btn_mini_card,
             self.btn_more, self.window_buttons,
             self.btn_fav, self.chip_tier, self.chip_spec, self.chip_channels,
-            self.btn_shuffle, self.btn_prev, self.btn_next, self.btn_repeat, self.btn_mute, self.btn_panel,
+            self.btn_shuffle, self.btn_prev, self.btn_back, self.btn_forward, self.btn_next, self.btn_repeat, self.btn_mute, self.btn_panel,
             self.btn_q_add, self.btn_q_up, self.btn_q_down, self.btn_q_rem, self.btn_full_eq,
             self.logo_tile, self.btn_play, self.vol_slider, self.seg_ctrl,
             *(nb for _k, nb, _l, _i in self._nav_buttons),
@@ -1033,9 +1054,12 @@ class AudioOnlyView(QWidget):
         return pal
 
     def _album_tint(self, pal: LiquidThemePalette) -> str:
-        """The cover's own colour, made light enough to read on dark glass; the theme's when there is no cover."""
+        """The cover's own colour, made light enough to read on dark glass; the theme's when there is no cover.
+
+        A colour palette other than RVL Blue colours the whole look, so it is used instead of the cover's colour.
+        """
         c = QColor(self._album_accent)
-        if not self._album_accent or not c.isValid() or pal.is_light:
+        if not self._album_accent or not c.isValid() or pal.is_light or color_palette().id != RVL_BLUE:
             return pal.accent
         h, s, lum, _ = c.getHslF()
         return QColor.fromHslF(max(0.0, h), min(s, 0.80), max(0.70, min(0.84, lum))).name()
@@ -1261,7 +1285,7 @@ class AudioOnlyView(QWidget):
             self._next_index = None
         else:
             self._next_index = next_index
-        self.btn_next.setEnabled(self._next_index is not None or self._repeat_mode == "all")
+        self.btn_next.setEnabled(self._next_index is not None or self._repeat_mode == "all" or len(items) == 1)
         self._sync_bar_track()
 
     # ── State & Metadata Sync ─────────────────────────────────────────────

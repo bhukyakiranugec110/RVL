@@ -155,7 +155,7 @@ def test_nothing_overlaps(view: AudioOnlyView, size: tuple[int, int], collapsed:
     for above, below in zip(parts, parts[1:]):
         assert above.bottom() <= below.top() + 1, (size, parts)
     assert parts[-1].bottom() <= hero.height() and parts[0].top() >= 0
-    bar = [w.geometry() for w in (view.btn_shuffle, view.btn_prev, view.btn_play, view.btn_next, view.btn_repeat)]
+    bar = [w.geometry() for w in (view.btn_shuffle, view.btn_play, view.btn_prev, view.btn_back, view.btn_forward, view.btn_next, view.btn_repeat)]
     for a, b in zip(bar, bar[1:]):
         assert a.right() < b.left()
     last = view._nav_buttons[-1][1]

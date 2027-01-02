@@ -32,7 +32,8 @@ from rvl.engine.track_formatter import format_expanded_status_details
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome, forward_key_to_owner
 from rvl.ui.seek_slider import SeekSlider, format_timestamp
-from rvl.ui.tokens import VideoStyleTokens, accent_hex, resolve_video_style_tokens
+from rvl.ui.tokens import VideoStyleTokens, accent_css, accent_hex, resolve_video_style_tokens
+from rvl.ui.transport_keys import TIP_BACK, TIP_FORWARD, TIP_NEXT, TIP_PREV, name_key, wire_back_and_forward
 
 
 def _draw_crisp_icon(kind: str, size: int = 16, color: str = "#F8FAFC") -> QIcon:
@@ -48,8 +49,10 @@ def _draw_crisp_icon(kind: str, size: int = 16, color: str = "#F8FAFC") -> QIcon
     if kind == "prev":
         p.drawRoundedRect(QRectF(2.5, 3.5, 2.0, 9.0), 0.7, 0.7)
         p.drawPolygon(QPolygonF([QPointF(13.0, 3.5), QPointF(5.5, 8.0), QPointF(13.0, 12.5)]))
-    elif kind == "stop":
-        p.drawRoundedRect(QRectF(4.0, 4.0, 8.0, 8.0), 1.4, 1.4)
+    elif kind in ("rewind", "forward"):
+        for x in (1.4, 7.8) if kind == "rewind" else (1.8, 8.2):
+            tip, back = (x, x + 6.4) if kind == "rewind" else (x + 6.4, x)
+            p.drawPolygon(QPolygonF([QPointF(back, 3.5), QPointF(tip, 8.0), QPointF(back, 12.5)]))
     elif kind == "next":
         p.drawPolygon(QPolygonF([QPointF(3.0, 3.5), QPointF(10.5, 8.0), QPointF(3.0, 12.5)]))
         p.drawRoundedRect(QRectF(11.5, 3.5, 2.0, 9.0), 0.7, 0.7)
@@ -360,7 +363,7 @@ class StatusBadgeDetailPopup(QWidget):
                 font-size: 9.5px;
                 font-weight: 700;
                 letter-spacing: 0.6px;
-                color: {tokens.accent};
+                color: {tokens.accent_text};
                 padding-top: 1px;
             }}
             QLabel#PopupPrimary {{
@@ -501,9 +504,11 @@ class FloatingControlBar(QWidget):
     """Unified translucent floating mini control bar used for both windowed and fullscreen playback."""
 
     play_pause_clicked = Signal()
-    stop_clicked = Signal()
     prev_clicked = Signal()
     next_clicked = Signal()
+    chapter_clicked = Signal(int)  # -1 back, 1 forward
+    wind_started = Signal(int)
+    wind_ended = Signal()
     seek_requested = Signal(float)
     volume_changed = Signal(int)
     mute_clicked = Signal()
@@ -550,7 +555,8 @@ class FloatingControlBar(QWidget):
         self._fade_anim.finished.connect(self._on_fade_finished)
 
         self._icon_prev = _draw_crisp_icon("prev")
-        self._icon_stop = _draw_crisp_icon("stop")
+        self._icon_back = _draw_crisp_icon("rewind")
+        self._icon_forward = _draw_crisp_icon("forward")
         self._icon_next = _draw_crisp_icon("next")
         self._icon_fs_enter = _draw_crisp_icon("enter_fs")
         self._icon_fs_exit = _draw_crisp_icon("exit_fs")
@@ -593,13 +599,16 @@ class FloatingControlBar(QWidget):
         self.btn_play.setFixedSize(32, 24)
         self.btn_prev = QPushButton()
         self.btn_prev.setIcon(self._icon_prev)
-        self.btn_prev.setToolTip("Previous Track (P)")
-        self.btn_stop = QPushButton()
-        self.btn_stop.setIcon(self._icon_stop)
-        self.btn_stop.setToolTip("Stop (X)")
+        name_key(self.btn_prev, TIP_PREV)
+        self.btn_back = QPushButton()
+        self.btn_back.setIcon(self._icon_back)
+        name_key(self.btn_back, TIP_BACK)
+        self.btn_forward = QPushButton()
+        self.btn_forward.setIcon(self._icon_forward)
+        name_key(self.btn_forward, TIP_FORWARD)
         self.btn_next = QPushButton()
         self.btn_next.setIcon(self._icon_next)
-        self.btn_next.setToolTip("Next Track (N)")
+        name_key(self.btn_next, TIP_NEXT)
         self.btn_fullscreen = QPushButton()
         self.btn_exit = self.btn_fullscreen
         if self._fullscreen_mode:
@@ -611,7 +620,7 @@ class FloatingControlBar(QWidget):
         self.btn_effects = QPushButton("EQ")
         self.btn_effects.setToolTip("Equalizer & Audio/Video Effects (Ctrl+E)")
 
-        for b in (self.btn_prev, self.btn_stop, self.btn_next, self.btn_fullscreen, self.btn_effects):
+        for b in (self.btn_prev, self.btn_back, self.btn_forward, self.btn_next, self.btn_fullscreen, self.btn_effects):
             b.setFixedHeight(24)
             if b is not self.btn_effects:
                 b.setFixedWidth(26)
@@ -640,7 +649,8 @@ class FloatingControlBar(QWidget):
 
         btn_row.addWidget(self.btn_play)
         btn_row.addWidget(self.btn_prev)
-        btn_row.addWidget(self.btn_stop)
+        btn_row.addWidget(self.btn_back)
+        btn_row.addWidget(self.btn_forward)
         btn_row.addWidget(self.btn_next)
         btn_row.addSpacing(4)
         btn_row.addWidget(self.btn_fullscreen)
@@ -660,7 +670,7 @@ class FloatingControlBar(QWidget):
         self.apply_video_tokens(self._video_tokens, owner=self._owner_window)
 
         self.btn_play.clicked.connect(self._on_play_btn_clicked)
-        self.btn_stop.clicked.connect(self.stop_clicked.emit)
+        self.hold_keys = wire_back_and_forward(self, self.btn_back, self.btn_forward, self.chapter_clicked)
         self.btn_prev.clicked.connect(self.prev_clicked.emit)
         self.btn_next.clicked.connect(self.next_clicked.emit)
         self.btn_fullscreen.clicked.connect(self._on_fullscreen_btn_clicked)
@@ -720,8 +730,8 @@ class FloatingControlBar(QWidget):
                 min-height: 20px;
             }}
             QPushButton#StatusBadge:hover {{
-                background-color: rgba(56, 189, 248, 42);
-                border-color: rgba(56, 189, 248, 140);
+                background-color: {accent_css(42)};
+                border-color: {accent_css(140)};
                 color: {tokens.text_primary};
             }}
             QSlider::groove:horizontal {{
@@ -760,14 +770,16 @@ class FloatingControlBar(QWidget):
             return
         self._icon_ink = col
         self._icon_prev = _draw_crisp_icon("prev", color=col)
-        self._icon_stop = _draw_crisp_icon("stop", color=col)
+        self._icon_back = _draw_crisp_icon("rewind", color=col)
+        self._icon_forward = _draw_crisp_icon("forward", color=col)
         self._icon_next = _draw_crisp_icon("next", color=col)
         self._icon_fs_enter = _draw_crisp_icon("enter_fs", color=col)
         self._icon_fs_exit = _draw_crisp_icon("exit_fs", color=col)
         self._icon_vol = _draw_crisp_icon("vol", color=col)
         self._icon_mute = _draw_crisp_icon("mute", color=col)
         self.btn_prev.setIcon(self._icon_prev)
-        self.btn_stop.setIcon(self._icon_stop)
+        self.btn_back.setIcon(self._icon_back)
+        self.btn_forward.setIcon(self._icon_forward)
         self.btn_next.setIcon(self._icon_next)
         self.btn_fullscreen.setIcon(self._icon_fs_exit if self._fullscreen_mode else self._icon_fs_enter)
         self.btn_mute.setIcon(self._icon_mute if self._last_muted else self._icon_vol)

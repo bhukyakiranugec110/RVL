@@ -34,9 +34,10 @@ from rvl.config.settings import (
     RESET_AREAS,
     SETUP_PARTS,
     apply_audio_profile_to_config,
-    apply_color_profile_to_config,
     clean_setup_name,
+    pick_video_look,
 )
+from rvl.config.video_looks import AUTO_LOOK_TEXT, NO_EFFECTS
 from rvl.engine.option_mapper import BUILTIN_EQ_PRESETS_20
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.defaults_choices import (
@@ -56,11 +57,15 @@ from rvl.ui.tokens import (
     APPEARANCE_PRESET_LABELS,
     VideoStyleTokens,
     accent_ink,
+    palette_accent,
     ui_font,
 )
+from rvl.ui.palette_dots import PaletteDots
 from rvl.ui.window_fit import _ScrollGuard, fit_to_screen
 
 PAGES: tuple[str, ...] = ("Opening RVL", "Playing", "Look", "Picture & sound", "Controls", "My setups", "Reset")
+
+_AUTO_LOOK = "@auto"  # in the Video profile list: let RVL choose
 
 
 class DefaultsDialog(QDialog):
@@ -128,18 +133,22 @@ class DefaultsDialog(QDialog):
         foot.addWidget(QSizeGrip(self), 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
         root.addLayout(foot)
 
-        for build in (
-            self._page_opening,
-            self._page_playing,
-            self._page_look,
-            self._page_sound,
-            self._page_controls,
-            self._page_setups,
-            self._page_reset,
-        ):
+        # Each page is made when it is first shown, so the window opens, and changes its colours, faster.
+        self._builders: dict[int, Callable[[], None]] = dict(
+            enumerate(
+                (
+                    self._page_opening,
+                    self._page_playing,
+                    self._page_look,
+                    self._page_sound,
+                    self._page_controls,
+                    self._page_setups,
+                    self._page_reset,
+                )
+            )
+        )
+        for _ in PAGES:
             self._new_page()
-            build()
-            self._page.addStretch(1)
         self._rail.idClicked.connect(self.show_page)
         self.resize(820, 600)
         self.apply_video_tokens(tokens)
@@ -157,13 +166,25 @@ class DefaultsDialog(QDialog):
         area.viewport().setAutoFillBackground(False)
         page = QWidget()
         page.setObjectName("DefPage")
-        self._page = QVBoxLayout(page)
-        self._page.setContentsMargins(0, 0, 8, 0)
-        self._page.setSpacing(8)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 8, 0)
+        lay.setSpacing(8)
         area.setWidget(page)
         page.setAutoFillBackground(False)
-        self._guard = _ScrollGuard(area)
         self.stack.addWidget(area)
+
+    def _build_page(self, index: int) -> None:
+        build = self._builders.pop(index, None)
+        if build is None:
+            return
+        area = self.stack.widget(index)
+        self._guard = _ScrollGuard(area)
+        self._page = area.widget().layout()
+        known = len(self._refreshers)
+        build()
+        self._page.addStretch(1)
+        for load in self._refreshers[known:]:
+            load()
 
     def _row(self, title: str, hint: str, control: QWidget) -> QFrame:
         card = QFrame()
@@ -328,7 +349,11 @@ class DefaultsDialog(QDialog):
             "Window backdrop", "The material behind RVL's windows and menus.", lambda: list(BACKDROP_CHOICES),
             lambda: ic.win11_backdrop, lambda v: self.owner._choose_window_backdrop(v),
         )
-        self._row("Highlight color", "Sliders, selected items and buttons.", self._swatches())
+        self.palette_dots = PaletteDots()
+        self.palette_dots.chosen.connect(lambda pid: self.owner._set_color_palette(pid))
+        self._refreshers.append(lambda: self.palette_dots.set_current(ic.color_palette))
+        self._row("Color palette", "Changes the whole look with one click.", self.palette_dots)
+        self._row("Highlight color", "Sliders, selected items and buttons. Your own pick stays when you change the palette.", self._swatches())
         self.sld_glass = QSlider(Qt.Orientation.Horizontal)
         self.sld_glass.setRange(0, 100)
         self.sld_glass.setPageStep(10)
@@ -357,9 +382,13 @@ class DefaultsDialog(QDialog):
     def _page_sound(self) -> None:
         cfg = self.config
         self._combo(
-            "Colors", "The color look RVL opens with. Make your own in Effects & Filters.",
-            lambda: [("", "Keep my last one"), *((n, n) for n in dict.fromkeys([*cfg.video.saved_looks, *BUILTIN_VIDEO_COLOR_PROFILES]))],
-            lambda: cfg.video.default_color_profile, self._put_color,
+            "Video profile", "Automatic gives movies, series, anime and short videos each their own colors. None removes every video effect.",
+            lambda: [
+                (_AUTO_LOOK, AUTO_LOOK_TEXT),
+                ("", "Keep my last one"),
+                *((n, n) for n in dict.fromkeys([NO_EFFECTS, *cfg.video.saved_looks, *BUILTIN_VIDEO_COLOR_PROFILES])),
+            ],
+            lambda: _AUTO_LOOK if cfg.video.auto_look else cfg.video.default_color_profile, self._put_color,
         )
         self._combo("Sound", "Which equalizer and effects RVL uses.", self._sound_choices, self._sound_choice, self._put_sound)
         for title, key in (("Movies", "movie_audio_profile"), ("Music", "music_audio_profile"), ("Other videos", "regular_audio_profile")):
@@ -480,9 +509,10 @@ class DefaultsDialog(QDialog):
 
     def _put_color(self, name: str) -> None:
         v = self.config.video
-        v.default_color_profile = name
-        if name:
-            apply_color_profile_to_config(v, name)
+        v.auto_look = name == _AUTO_LOOK
+        v.default_color_profile = "" if v.auto_look else name
+        if v.default_color_profile:
+            pick_video_look(v, name)
         self._save(live=True)
 
     def _profile_names(self) -> list[str]:
@@ -540,6 +570,14 @@ class DefaultsDialog(QDialog):
             b.clicked.connect(lambda _c=False, v=value: self._pick_custom() if v == "custom" else self._put_accent(v))
             self._swatch[value] = b
             grid.addWidget(b, i // 6, i % 6)
+        self.btn_palette_color = QPushButton("Use the palette's color")
+        self.btn_palette_color.setObjectName("DefSmall")
+        self.btn_palette_color.setAutoDefault(False)
+        self.btn_palette_color.clicked.connect(lambda: self._put_accent(""))
+        keep = self.btn_palette_color.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)  # the page does not jump when the button comes and goes
+        self.btn_palette_color.setSizePolicy(keep)
+        grid.addWidget(self.btn_palette_color, 2, 0, 1, 6)
         self._refreshers.append(self._load_swatches)
         return box
 
@@ -556,14 +594,16 @@ class DefaultsDialog(QDialog):
             elif value == "windows":
                 col = get_windows_accent_hex()
             else:
-                col = value or ("#4FA3FF" if ic.app_style == "ios" else "#38BDF8")
+                col = value or palette_accent(ic.app_style)
             on = (own and cur not in known) or value == cur
             b.setChecked(on)
             ring = "#FFFFFF" if on else "rgba(255, 255, 255, 50)"
             b.setStyleSheet(
                 f"QPushButton {{ background: {col}; color: {accent_ink(col)}; border: {3 if on else 1}px solid {ring}; "
                 "border-radius: 15px; padding: 0; font-size: 13px; font-weight: 700; }"
+                "QPushButton:focus { border: 3px dotted #FFFFFF; }"
             )
+        self.btn_palette_color.setVisible(bool(cur))
 
     def _put_accent(self, value: str) -> None:
         self.owner._set_accent_color(value)
@@ -696,6 +736,7 @@ class DefaultsDialog(QDialog):
 
     def show_page(self, index: int) -> None:
         index = max(0, min(self.stack.count() - 1, int(index)))
+        self._build_page(index)
         self.stack.setCurrentIndex(index)
         btn = self._rail.button(index)
         if btn is not None:

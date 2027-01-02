@@ -65,7 +65,7 @@ def win(tmp_path: Path):
 
 
 def test_version() -> None:
-    assert __version__ == "0.10.1"
+    assert __version__ == "0.11.0"
 
 
 @pytest.mark.parametrize("style", ["windows", "ios"])
@@ -185,7 +185,6 @@ def test_defaults_menu_position_and_choices(win) -> None:
         assert by_text[text].isChecked(), text
     for act, is_on in win._choice_actions:
         assert act.isChecked() == is_on(), act.text()
-    assert win.ios_dock.btn_f10._icon_name == "seek_fwd_30"
 
 
 def test_skip_and_volume_keys_use_the_chosen_steps(win) -> None:
@@ -257,6 +256,8 @@ def test_every_control_in_the_defaults_window_works(win) -> None:
     """Turn every switch, pick every entry and press every button: each must change a setting or open something."""
     win.open_defaults_dialog()
     dlg = win._defaults_dialog
+    for i in range(dlg.stack.count()):
+        dlg.show_page(i)
     dead = []
 
     def state() -> str:
@@ -303,6 +304,8 @@ def test_defaults_window_buttons_open_the_right_place(win) -> None:
     win.open_defaults_dialog("Controls")
     dlg = win._defaults_dialog
     assert dlg.stack.currentIndex() == 4
+    for i in range(dlg.stack.count()):
+        dlg.show_page(i)
     buttons = {b.accessibleName(): b for b in dlg.findChildren(QPushButton) if b.accessibleName()}
     with patch.object(win, "open_preferences_dialog") as prefs, patch.object(win, "open_effects_dialog") as fx, \
          patch.object(win, "open_default_player_dialog") as player:

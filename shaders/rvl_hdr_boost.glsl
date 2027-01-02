@@ -105,6 +105,19 @@ float rvl_hill(float x) {
     return 6.75 * x * (1.0 - x) * (1.0 - x);
 }
 
+// The same for highlights, but flat where it meets white, so clouds and bright faces keep their steps.
+float rvl_shine(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return 6.75 * x * x * (1.0 - x);
+}
+
+// How much a colour looks like skin, light or dark: by its hue (red to orange) and not too strong.
+float rvl_skin(vec3 c, float mx, float mn) {
+    float h = (c.g - c.b) / max(c.r - c.b, 1e-4);
+    return step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.08, 0.26, h) * (1.0 - smoothstep(0.55, 0.85, h))
+        * (1.0 - smoothstep(0.58, 0.78, (mx - mn) / max(mx, 1e-4)));
+}
+
 // Brightening must not clip a colour: pull it towards grey just enough to fit, and keep its brightness.
 vec3 rvl_fit(vec3 rgb, vec3 before, float top) {
     float mx = max(rgb.r, max(rgb.g, rgb.b));
@@ -197,6 +210,19 @@ float rvl_hill(float x) {
     return 6.75 * x * (1.0 - x) * (1.0 - x);
 }
 
+// The same for highlights, but flat where it meets white, so clouds and bright faces keep their steps.
+float rvl_shine(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return 6.75 * x * x * (1.0 - x);
+}
+
+// How much a colour looks like skin, light or dark: by its hue (red to orange) and not too strong.
+float rvl_skin(vec3 c, float mx, float mn) {
+    float h = (c.g - c.b) / max(c.r - c.b, 1e-4);
+    return step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.08, 0.26, h) * (1.0 - smoothstep(0.55, 0.85, h))
+        * (1.0 - smoothstep(0.58, 0.78, (mx - mn) / max(mx, 1e-4)));
+}
+
 // Brightening must not clip a colour: pull it towards grey just enough to fit, and keep its brightness.
 vec3 rvl_fit(vec3 rgb, vec3 before, float top) {
     float mx = max(rgb.r, max(rgb.g, rgb.b));
@@ -230,7 +256,7 @@ vec4 hook() {
 
     // 2. Dark-scene lift, then highlight boost
     y += hdr_shadow_lift * 0.075 * rvl_hill(y / 0.52) * solid;
-    y += hdr_bright_boost * 0.040 * top * rvl_hill((top - y) / (0.55 * top));
+    y += hdr_bright_boost * 0.040 * top * rvl_shine((top - y) / (0.50 * top));
 
 #ifdef RVL_LOCAL
     // 3. Contrast recovery: bring out what differs from its surroundings; big edges are left alone, so no halos
@@ -268,8 +294,7 @@ vec4 hook() {
     if (abs(vibrance) > 0.004) {
         float mx = max(rgb.r, max(rgb.g, rgb.b)), mn = min(rgb.r, min(rgb.g, rgb.b));
         float sat = mx > 1e-5 ? (mx - mn) / mx : 0.0;
-        float skin = smoothstep(0.02, 0.14, rgb.r - rgb.g) * smoothstep(0.01, 0.12, rgb.g - rgb.b);
-        float w = vibrance > 0.0 ? (1.0 - sat) * (1.0 - 0.62 * skin) : 1.0 - 0.5 * sat;
+        float w = vibrance > 0.0 ? (1.0 - sat) * (1.0 - 0.80 * rvl_skin(rgb, mx, mn)) : 1.0 - 0.5 * sat;
         rgb = max(mix(vec3(rvl_luma(rgb)), rgb, clamp(1.0 + vibrance * w, 0.40, 1.65)), vec3(0.0));
     }
 
@@ -313,6 +338,19 @@ float rvl_hill(float x) {
     return 6.75 * x * (1.0 - x) * (1.0 - x);
 }
 
+// The same for highlights, but flat where it meets white, so clouds and bright faces keep their steps.
+float rvl_shine(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return 6.75 * x * x * (1.0 - x);
+}
+
+// How much a colour looks like skin, light or dark: by its hue (red to orange) and not too strong.
+float rvl_skin(vec3 c, float mx, float mn) {
+    float h = (c.g - c.b) / max(c.r - c.b, 1e-4);
+    return step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.08, 0.26, h) * (1.0 - smoothstep(0.55, 0.85, h))
+        * (1.0 - smoothstep(0.58, 0.78, (mx - mn) / max(mx, 1e-4)));
+}
+
 // Brightening must not clip a colour: pull it towards grey just enough to fit, and keep its brightness.
 vec3 rvl_fit(vec3 rgb, vec3 before, float top) {
     float mx = max(rgb.r, max(rgb.g, rgb.b));
@@ -346,7 +384,7 @@ vec4 hook() {
 
     // 2. Dark-scene lift, then highlight boost
     y += hdr_shadow_lift * 0.075 * rvl_hill(y / 0.52) * solid;
-    y += hdr_bright_boost * 0.040 * top * rvl_hill((top - y) / (0.55 * top));
+    y += hdr_bright_boost * 0.040 * top * rvl_shine((top - y) / (0.50 * top));
 
 #ifdef RVL_LOCAL
     // 3. Contrast recovery: bring out what differs from its surroundings; big edges are left alone, so no halos
@@ -384,8 +422,7 @@ vec4 hook() {
     if (abs(vibrance) > 0.004) {
         float mx = max(rgb.r, max(rgb.g, rgb.b)), mn = min(rgb.r, min(rgb.g, rgb.b));
         float sat = mx > 1e-5 ? (mx - mn) / mx : 0.0;
-        float skin = smoothstep(0.02, 0.14, rgb.r - rgb.g) * smoothstep(0.01, 0.12, rgb.g - rgb.b);
-        float w = vibrance > 0.0 ? (1.0 - sat) * (1.0 - 0.62 * skin) : 1.0 - 0.5 * sat;
+        float w = vibrance > 0.0 ? (1.0 - sat) * (1.0 - 0.80 * rvl_skin(rgb, mx, mn)) : 1.0 - 0.5 * sat;
         rgb = max(mix(vec3(rvl_luma(rgb)), rgb, clamp(1.0 + vibrance * w, 0.40, 1.65)), vec3(0.0));
     }
 

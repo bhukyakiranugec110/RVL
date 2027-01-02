@@ -18,15 +18,23 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
-# backdrop -> (blur detail in px across the screen, tint, tint alpha). Higher detail = clearer glass.
-# Tints are strong enough to keep white text readable on a pure-white wallpaper.
-_MATERIALS: dict[str, tuple[int, str, int]] = {
-    "mica": (14, "#0D1018", 196),
-    "acrylic": (40, "#06070B", 166),
-    "frost": (20, "#232936", 176),
-    "panel": (16, "#262D3B", 168),  # Effects, Preferences and the other big glass windows away from the video
+from rvl.ui.tokens import RVL_BLUE, color_palette, contrast, surface
+
+# backdrop -> (blur detail in px across the screen, tint, tint alpha, lift). Higher detail = clearer glass.
+# Tints are strong enough to keep white text readable on a pure-white wallpaper. The lift says where the tint lies
+# between the window and panel colours of a colour palette (RVL Blue uses the tint as it is).
+_MATERIALS: dict[str, tuple[int, str, int, float]] = {
+    "mica": (14, "#0D1018", 196, 0.0),
+    "acrylic": (40, "#06070B", 166, 0.0),
+    "frost": (20, "#232936", 176, 0.5),
+    "panel": (16, "#262D3B", 168, 1.0),  # Effects, Preferences and the other big glass windows away from the video
 }
 SOLID_BG: dict[str, str] = {"mica": "#0D1018", "acrylic": "#06070B", "frost": "#1B202B", "none": "#141620"}
+
+
+def solid_bg(backdrop: str) -> str:
+    """Window colour where the material cannot be painted (style sheets, title bar, solid panels)."""
+    return surface(SOLID_BG[backdrop], 0.5 if backdrop == "frost" else 0.0)
 
 
 def _wallpaper_source() -> tuple[str, float]:
@@ -76,9 +84,24 @@ def _load_small(path: str) -> QImage:
     return img
 
 
+def _readable_alpha(img: QImage, tint: QColor, alpha: int) -> int:
+    """A stronger tint where a bright wallpaper would leave a palette's highlight or small text hard to see."""
+    small = img.scaled(16, 9, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    bright = max((small.pixelColor(x, y) for x in range(16) for y in range(9)), key=lambda c: contrast(c.name(), "#000000"))
+    pal = color_palette()
+    need = [(c, min(want, 0.93 * contrast(c, tint.name()))) for c, want in ((pal.accent, 3.9), (pal.small, 5.4))]
+    while alpha < 250:
+        t = alpha / 255.0
+        mixed = QColor(*(round(a * t + b * (1 - t)) for a, b in zip(tint.getRgb()[:3], bright.getRgb()[:3])))
+        if all(contrast(c, mixed.name()) >= want for c, want in need):
+            break
+        alpha += 4
+    return alpha
+
+
 def render_material(wallpaper: QImage, width: int, height: int, backdrop: str) -> QImage:
     """Blur and tint ``wallpaper`` (cropped to fill ``width`` x ``height``) at a quarter of that size."""
-    detail, tint, alpha = _MATERIALS[backdrop]
+    detail, tint, alpha, lift = _MATERIALS[backdrop]
     smooth, expand = Qt.TransformationMode.SmoothTransformation, Qt.AspectRatioMode.KeepAspectRatioByExpanding
     out_w, out_h = max(16, width // 4), max(9, height // 4)
     fill = wallpaper.scaled(out_w, out_h, expand, smooth)
@@ -92,8 +115,8 @@ def render_material(wallpaper: QImage, width: int, height: int, backdrop: str) -
         img = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, smooth)
     img = img.convertToFormat(QImage.Format.Format_RGB32)
     p = QPainter(img)
-    col = QColor(tint)
-    col.setAlpha(alpha)
+    col = QColor(surface(tint, lift))
+    col.setAlpha(alpha if color_palette().id == RVL_BLUE else _readable_alpha(img, col, alpha))
     p.fillRect(img.rect(), col)
     p.end()
     return img
@@ -114,6 +137,7 @@ class WindowMaterial:
         self._source: tuple[str, float] | None = None
         self._small: QImage | None = None
         self._cache: dict[tuple[int, int, str], tuple[QPixmap, QImage]] = {}
+        self._cached_palette = ""
         self._grain: QPixmap | None = None
 
     @property
@@ -143,6 +167,9 @@ class WindowMaterial:
 
     def _picture(self, width: int, height: int, material: str = "") -> tuple[QPixmap, QImage]:
         material = material or self.backdrop
+        if self._cached_palette != color_palette().id:
+            self._cached_palette = color_palette().id
+            self._cache.clear()
         key = (width, height, material)
         pic = self._cache.get(key)
         if pic is None:
@@ -208,7 +235,7 @@ class MaterialRoot(QWidget):
         super().__init__(parent)
         self.setObjectName("MainRoot")
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        self.solid = QColor(SOLID_BG["none"])
+        self.solid = QColor(solid_bg("none"))
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)

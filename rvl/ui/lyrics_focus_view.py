@@ -18,6 +18,7 @@ from rvl.ui.liquid_glass import GlassPanel, GlassPillButton, WindowButtons
 from rvl.ui.lyrics_widget import SyncedLyricsWidget
 from rvl.ui.seek_slider import format_timestamp
 from rvl.ui.tokens import LiquidThemePalette, resolve_liquid_palette, ui_font
+from rvl.ui.transport_keys import TIP_BACK, TIP_FORWARD, TIP_NEXT, TIP_PREV, name_key, wire_back_and_forward
 from rvl.ui.vinyl_cover import HeroCoverWidget
 
 
@@ -39,7 +40,7 @@ class _FocusProgressBar(QWidget):
 
     def set_palette_tokens(self, pal: LiquidThemePalette) -> None:
         self._light = pal.is_light
-        self._accent = QColor(pal.accent) if pal.is_light else QColor("#FFFFFF")
+        self._accent = QColor(pal.slider_fill)
         self.update()
 
     def set_progress(self, pos: float, dur: float) -> None:
@@ -131,6 +132,9 @@ class ImmersiveLyricsFocusView(QWidget):
     play_pause_requested = Signal()
     prev_requested = Signal()
     next_requested = Signal()
+    chapter_requested = Signal(int)  # -1 back, 1 forward
+    wind_started = Signal(int)
+    wind_ended = Signal()
     seek_requested = Signal(float)
     exit_requested = Signal()
     sync_offset_changed = Signal(float)
@@ -199,8 +203,8 @@ class ImmersiveLyricsFocusView(QWidget):
         cap_row.addStretch(1)
         self.transport_capsule = GlassPanel(material="clear", radius=32)
         self.transport_capsule.setFixedHeight(58)
-        self.transport_capsule.setMinimumWidth(500)
-        self.transport_capsule.setMaximumWidth(640)
+        self.transport_capsule.setMinimumWidth(600)
+        self.transport_capsule.setMaximumWidth(720)
         tl = QHBoxLayout(self.transport_capsule)
         tl.setContentsMargins(16, 8, 16, 8)
         tl.setSpacing(12)
@@ -208,6 +212,11 @@ class ImmersiveLyricsFocusView(QWidget):
         self.btn_prev = GlassPillButton("", icon_name="prev", icon_size=16)
         self.btn_prev.setFixedSize(34, 34)
         self.btn_prev.clicked.connect(self.prev_requested.emit)
+        self.btn_back = GlassPillButton("", icon_name="rewind", icon_size=17)
+        self.btn_forward = GlassPillButton("", icon_name="forward", icon_size=17)
+        for b in (self.btn_back, self.btn_forward):
+            b.setFixedSize(34, 34)
+        self.hold_keys = wire_back_and_forward(self, self.btn_back, self.btn_forward, self.chapter_requested)
 
         self.btn_play = _WhiteCirclePlayBtn(40, self)
         self.btn_play.clicked.connect(self.play_pause_requested.emit)
@@ -215,6 +224,8 @@ class ImmersiveLyricsFocusView(QWidget):
         self.btn_next = GlassPillButton("", icon_name="next", icon_size=16)
         self.btn_next.setFixedSize(34, 34)
         self.btn_next.clicked.connect(self.next_requested.emit)
+        for b, tip in ((self.btn_prev, TIP_PREV), (self.btn_back, TIP_BACK), (self.btn_forward, TIP_FORWARD), (self.btn_next, TIP_NEXT)):
+            name_key(b, tip)
 
         self.lbl_pos = QLabel("0:00")
         self.lbl_pos.setFont(ui_font(12, 600, tabular=True))
@@ -228,9 +239,8 @@ class ImmersiveLyricsFocusView(QWidget):
         self.btn_exit.setToolTip("Close full-screen lyrics (Esc)")
         self.btn_exit.clicked.connect(self.exit_requested.emit)
 
-        tl.addWidget(self.btn_prev)
-        tl.addWidget(self.btn_play)
-        tl.addWidget(self.btn_next)
+        for b in (self.btn_play, self.btn_prev, self.btn_back, self.btn_forward, self.btn_next):
+            tl.addWidget(b)
         tl.addSpacing(4)
         tl.addWidget(self.lbl_pos)
         tl.addWidget(self.progress, 1)
@@ -256,6 +266,8 @@ class ImmersiveLyricsFocusView(QWidget):
         self.transport_capsule.set_palette_tokens(pal)
         self.progress.set_palette_tokens(pal)
         self.btn_prev.set_palette_tokens(pal)
+        self.btn_back.set_palette_tokens(pal)
+        self.btn_forward.set_palette_tokens(pal)
         self.btn_next.set_palette_tokens(pal)
         self.btn_exit.set_palette_tokens(pal)
         self.window_buttons.set_palette_tokens(pal)

@@ -43,7 +43,7 @@ from rvl.engine.audiophile import (
     set_audiophile_mode,
 )
 from rvl.engine.dac_probe import DOP_RATES, PROBE_RATES, DacCaps
-from rvl.ui.tokens import VideoStyleTokens, ui_font
+from rvl.ui.tokens import VideoStyleTokens, accent_hex, ui_font
 
 GREEN, AMBER, MUTED = "#4ADE80", "#FBBF24", "#94A3B8"
 _VERDICT_COLORS = {"perfect": GREEN, "shared": AMBER, "lossy_out": AMBER, "idle": MUTED}
@@ -82,7 +82,7 @@ class SoundPathView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._path = build_sound_path({"playing": False})
-        self._accent = "#4FA3FF"
+        self._accent = accent_hex("ios")
         self._radius = 8.0
         self._rects: list[QRectF] = []
         self.setMouseTracking(True)
@@ -189,7 +189,7 @@ class PeqGraph(QWidget):
         self._bands: list[dict[str, Any]] = []
         self._preamp = 0.0
         self._enabled_eq = False
-        self._accent = "#4FA3FF"
+        self._accent = accent_hex("ios")
         self._radius = 8.0
         self._selected = -1
         self._drag = -1
@@ -393,7 +393,7 @@ class AudiophilePage(QWidget):
         self._loading = False
         self._rows: list[_BandRow] = []
         self._columns = 0
-        self._accent = "#4FA3FF"
+        self._accent = accent_hex("ios")
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
 
@@ -405,7 +405,8 @@ class AudiophilePage(QWidget):
             "Turns off RVL's loudness boost, bass cut, limiter and effects, and lets your DAC run at each song's own sample rate."
         )
         self.lbl_mode.setWordWrap(True)
-        self.lbl_mode.setStyleSheet(f"font-size: 11px; font-weight: 400; color: {MUTED}; background: transparent;")
+        self.lbl_mode.setProperty("quiet", True)
+        self.lbl_mode.setStyleSheet("font-size: 11px; font-weight: 400; background: transparent;")
         form.addRow(self.chk_mode)
         form.addRow(self.lbl_mode)
         row = QHBoxLayout()
@@ -463,7 +464,8 @@ class AudiophilePage(QWidget):
         row = QHBoxLayout()
         self.chk_peq = QCheckBox("Enable")
         self.lbl_peq = QLabel("")
-        self.lbl_peq.setStyleSheet(f"font-size: 11px; font-weight: 400; color: {MUTED}; background: transparent;")
+        self.lbl_peq.setProperty("quiet", True)
+        self.lbl_peq.setStyleSheet("font-size: 11px; font-weight: 400; background: transparent;")
         self.lbl_peq.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # buttons keep their room
         self.btn_import = QPushButton("Import...")
         self.btn_import.setToolTip("Load a headphone correction from AutoEq, or any Equalizer APO parametric .txt")
@@ -518,7 +520,8 @@ class AudiophilePage(QWidget):
         v.addLayout(chips)
         self.lbl_dac_note = QLabel("")
         self.lbl_dac_note.setWordWrap(True)
-        self.lbl_dac_note.setStyleSheet(f"font-size: 11px; font-weight: 400; color: {MUTED}; background: transparent;")
+        self.lbl_dac_note.setProperty("quiet", True)
+        self.lbl_dac_note.setStyleSheet("font-size: 11px; font-weight: 400; background: transparent;")
         v.addWidget(self.lbl_dac_note)
         lay.addWidget(box)
         lay.addStretch(1)

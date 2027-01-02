@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from rvl.playlist.item import AUDIO_EXTENSIONS, MEDIA_EXTENSIONS
 from rvl.ui.icons import line_icon
+from rvl.ui.tokens import accent_css, small_text, surface
 
 
 def _norm_path(p: str) -> str:
@@ -193,7 +194,7 @@ class MediaPickerDialog(QDialog):
         self.selected_action: str = "enqueue"  # "play_now" | "play_next" | "enqueue"
 
         self.setStyleSheet(
-            "QDialog { background-color: rgba(12, 14, 22, 236); color: #FFFFFF; }"
+            f"QDialog {{ background-color: {surface('rgba(12, 14, 22, 236)', 0.5)}; color: #FFFFFF; }}"
             "QLabel { color: rgba(255, 255, 255, 224); }"
             "QLineEdit, QComboBox { background-color: rgba(255, 255, 255, 16); border: 1px solid rgba(255, 255, 255, 36); border-radius: 10px; padding: 6px 10px; color: #FFFFFF; }"
             "QTreeView, QListWidget { background-color: rgba(255, 255, 255, 12); border: 1px solid rgba(255, 255, 255, 30); border-radius: 14px; color: #FFFFFF; }"
@@ -266,15 +267,15 @@ class MediaPickerDialog(QDialog):
         bot = QHBoxLayout()
         bot.setSpacing(8)
         self.lbl_summary = QLabel("Check multiple folders or individual tracks above")
-        self.lbl_summary.setStyleSheet("color: #7DD3FC; font-weight: 600;")
+        self.lbl_summary.setStyleSheet(f"color: {small_text('#7DD3FC')}; font-weight: 600;")
 
         self.btn_play_now = QPushButton("Play Now (Replace Queue)")
         self.btn_play_now.setIcon(line_icon("play", 15, "#FFFFFF"))
         self.btn_play_now.setIconSize(QSize(15, 15))
         self.btn_play_now.setStyleSheet(
-            "QPushButton { background-color: rgba(56, 189, 248, 82); "
+            f"QPushButton {{ background-color: {accent_css(82)}; "
             "border-color: rgba(255,255,255,95); color: #FFFFFF; border-radius: 14px; }"
-            "QPushButton:hover { background-color: rgba(56, 189, 248, 130); }"
+            f"QPushButton:hover {{ background-color: {accent_css(130)}; }}"
         )
         self.btn_play_next = QPushButton("Play Next")
         self.btn_play_next.setIcon(line_icon("next", 14, "#FFFFFF"))

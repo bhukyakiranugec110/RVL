@@ -23,7 +23,7 @@ from rvl.engine.default_player import (
     summarize_registered_extensions,
 )
 from rvl.engine.dll_loader import get_resource_path
-from rvl.ui.tokens import main_button_qss, ui_font
+from rvl.ui.tokens import main_button_qss, surface, ui_font
 
 
 class DefaultPlayerDialog(QDialog):
@@ -35,9 +35,9 @@ class DefaultPlayerDialog(QDialog):
         self.setModal(True)
         self.resize(490, 290)
         self.setStyleSheet(
+            f"QDialog {{ background-color: {surface('#141720')}; }}"
             """
             QDialog {
-                background-color: #141720;
                 color: #FFFFFF;
                 border: 1px solid rgba(255, 255, 255, 34);
                 border-radius: 12px;

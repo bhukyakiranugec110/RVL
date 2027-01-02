@@ -24,13 +24,14 @@ from PySide6.QtWidgets import (
 )
 
 from rvl.config.profiles import QUALITY_PROFILES
-from rvl.config.settings import AppConfig
+from rvl.config.settings import AppConfig, settle_video_look
 from rvl.engine.mpv_controller import MpvController
 from rvl.engine.option_mapper import apply_quality_profile_to_config
 from rvl.engine.win32_shell import apply_rounded_window_region
 from rvl.ui.frost import mark_frosted
+from rvl.ui.look_picker import choose_look, fill_look_combo
 from rvl.ui.reveal_effect import OwnedGlassCard, apply_owned_overlay_chrome, forward_key_to_owner
-from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, ui_font
+from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens, surface, ui_font
 
 _HDR_MODES = (
     ("auto", "Auto"),
@@ -112,15 +113,18 @@ class EffectsQuickPanel(QWidget):
         self.cmb_hdr = QComboBox()
         for val, lbl in _HDR_MODES:
             self.cmb_hdr.addItem(lbl, val)
-        grid.addWidget(QLabel("Quality"), 0, 0)
-        grid.addWidget(self.cmb_profile, 0, 1, 1, 2)
-        grid.addWidget(QLabel("HDR"), 1, 0)
-        grid.addWidget(self.cmb_hdr, 1, 1, 1, 2)
+        self.cmb_look = QComboBox()
+        grid.addWidget(QLabel("Profile"), 0, 0)
+        grid.addWidget(self.cmb_look, 0, 1, 1, 2)
+        grid.addWidget(QLabel("Quality"), 1, 0)
+        grid.addWidget(self.cmb_profile, 1, 1, 1, 2)
+        grid.addWidget(QLabel("HDR"), 2, 0)
+        grid.addWidget(self.cmb_hdr, 2, 1, 1, 2)
 
         self._sliders: dict[str, tuple[QSlider, QLabel]] = {}
         for row, (key, label) in enumerate(
             (("brightness", "Brightness"), ("contrast", "Contrast"), ("saturation", "Saturation"), ("gamma", "Gamma")),
-            start=2,
+            start=3,
         ):
             sld = QSlider(Qt.Orientation.Horizontal)
             sld.setRange(-100, 100)
@@ -168,6 +172,7 @@ class EffectsQuickPanel(QWidget):
         srow.setColumnStretch(1, 1)
         lay.addLayout(srow)
 
+        self.cmb_look.activated.connect(self._apply_look)
         self.cmb_profile.activated.connect(self._apply_profile)
         self.cmb_hdr.activated.connect(self._apply_video)
         self.cmb_eq.activated.connect(self._apply_eq_preset)
@@ -204,7 +209,6 @@ class EffectsQuickPanel(QWidget):
         self._tokens = tokens
         self.card.set_video_tokens(tokens)
         rad = 8 if tokens.app_style == "windows" else 12
-        accent_fg = "#FFFFFF"
         self.card.setStyleSheet(
             f"""
             QLabel {{ color: {tokens.text_secondary}; background: transparent; font-size: 12px; }}
@@ -217,8 +221,8 @@ class EffectsQuickPanel(QWidget):
             }}
             QComboBox::drop-down {{ border: none; width: 22px; background: transparent; }}
             QComboBox QAbstractItemView {{
-                background-color: #181B24; color: #FFFFFF; outline: 0;
-                selection-background-color: {tokens.accent}; selection-color: #FFFFFF;
+                background-color: {surface("#181B24")}; color: {tokens.text_primary}; outline: 0;
+                selection-background-color: {tokens.accent}; selection-color: {tokens.accent_ink};
                 border: 1px solid rgba(255, 255, 255, 36); border-radius: 6px; padding: 3px;
             }}
             QPushButton {{
@@ -227,7 +231,7 @@ class EffectsQuickPanel(QWidget):
             }}
             QPushButton:hover {{ background-color: {tokens.btn_hover_bg}; }}
             QPushButton:pressed {{ background-color: {tokens.btn_press_bg}; }}
-            QPushButton#QuickAccent {{ background-color: {tokens.accent}; border-color: {tokens.accent}; color: {accent_fg}; font-weight: 600; }}
+            QPushButton#QuickAccent {{ background-color: {tokens.accent}; border-color: {tokens.accent}; color: {tokens.accent_ink}; font-weight: 600; }}
             QPushButton#QuickAccent:hover {{ background-color: {tokens.accent_secondary}; }}
             QPushButton#QuickClose {{ padding: 0; border-radius: 13px; background: transparent; border: none; color: {tokens.text_secondary}; }}
             QPushButton#QuickClose:hover {{ background-color: {tokens.btn_hover_bg}; color: {tokens.text_primary}; }}
@@ -271,6 +275,7 @@ class EffectsQuickPanel(QWidget):
         self._loading = True
         try:
             v = self.config.video
+            fill_look_combo(self.cmb_look, v, getattr(self.mpv_ctrl, "video_kind", ""))
             self._select_data(self.cmb_profile, getattr(v, "profile", ""))
             self._select_data(self.cmb_hdr, getattr(v, "hdr_mode", "auto"))
             for key, (sld, lab) in self._sliders.items():
@@ -290,6 +295,11 @@ class EffectsQuickPanel(QWidget):
         if idx >= 0:
             cmb.setCurrentIndex(idx)
 
+    def _apply_look(self) -> None:
+        if not self._loading and choose_look(self.config.video, self.cmb_look.currentData()):
+            self.config_applied.emit()
+            self.refresh_from_config()
+
     def _apply_profile(self) -> None:
         if self._loading:
             return
@@ -304,6 +314,8 @@ class EffectsQuickPanel(QWidget):
         v.hdr_mode = str(self.cmb_hdr.currentData())
         for key, (sld, _lab) in self._sliders.items():
             setattr(v, key, float(sld.value()))
+        settle_video_look(v)
+        fill_look_combo(self.cmb_look, v, getattr(self.mpv_ctrl, "video_kind", ""))
         self.mpv_ctrl.apply_config(self.config)
         self._save_debounce.start()
 

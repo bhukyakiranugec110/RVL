@@ -224,7 +224,7 @@ class CropPresetsDialog(QDialog):
             QPushButton:hover {{ background: {tokens.btn_hover_bg}; }}
             QPushButton#CropSaveBtn {{
                 background: {tokens.accent};
-                color: #FFFFFF;
+                color: {tokens.accent_ink};
                 border: 1px solid rgba(255, 255, 255, 90);
                 font-weight: 600;
             }}

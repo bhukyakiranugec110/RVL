@@ -164,6 +164,11 @@ def draw_line_icon(
         p.setBrush(c)
         p.drawRoundedRect(QRectF(4.2, 6.2, 2.1, 11.6), 0.9, 0.9)
         p.drawPolygon(QPolygonF([QPointF(18.8, 6.0), QPointF(9.2, 12.0), QPointF(18.8, 18.0)]))
+    elif name in ("rewind", "forward"):
+        p.setBrush(c)
+        for x in (2.6, 11.6) if name == "rewind" else (3.4, 12.4):
+            tip, back = (x, x + 9.0) if name == "rewind" else (x + 9.0, x)
+            p.drawPolygon(QPolygonF([QPointF(back, 6.0), QPointF(tip, 12.0), QPointF(back, 18.0)]))
     elif name == "next":
         p.setBrush(c)
         p.drawPolygon(QPolygonF([QPointF(5.2, 6.0), QPointF(14.8, 12.0), QPointF(5.2, 18.0)]))

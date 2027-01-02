@@ -52,7 +52,7 @@ def run_app(argv: list[str] | None = None) -> int:
         return 0
 
     set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
-    set_look_choices(config.interface.accent_color, config.interface.glass_solidity)
+    set_look_choices(config.interface.accent_color, config.interface.glass_solidity, config.interface.color_palette)
     apply_theme(
         app,
         config.interface.theme,

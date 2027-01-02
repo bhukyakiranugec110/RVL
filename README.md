@@ -24,6 +24,7 @@ It is a full music player too.
 **Picture**
 
 - **Tuned to your screen.** RVL reads your monitor's details from Windows and adjusts HDR and tone mapping to suit IPS, VA, OLED or Mini-LED. Screens it doesn't recognise use estimates, which you can change.
+- **Knows what is playing.** RVL tells movies, series, anime and short videos apart and gives each its own colors: a little richer and warmer for movies, vivid and sharp for anime, untouched for short videos. It can guess wrong, and you can correct it or turn it off.
 - **AI upscaling included.** FSRCNNX, ArtCNN and Anime4K, plus AMD FSR and NVIDIA Image Scaling. They run on your graphics card with nothing extra to download. NVIDIA RTX and Intel cards can use their own AI upscaling instead.
 - **HDR grading on the GPU.** Adjust exposure, contrast, shadows, midtones, highlights and saturation of HDR videos, or start from a preset.
 - **Automatic black-bar removal.** Switch it on and RVL finds the bars and crops them, or pick a crop yourself.
@@ -114,6 +115,7 @@ Checked in January 2027 against each project's own documentation, release notes 
 - Optional graphics-card upscaling: NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, plus RTX Video HDR. The RTX features are **experimental**: they are not yet tested on an RTX card
 - Keeps playback smooth on modest graphics cards: RVL switches to a lighter upscaler when the chosen one is too heavy, and tells you (can be turned off)
 - HDR grading for HDR videos, with six sliders and six presets
+- Video profiles for movies, TV series, anime and short videos, chosen automatically or by you. **None** turns every picture effect off
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
 - SDR-to-HDR conversion when Windows HDR is on. On standard screens, HDR and SDR to HDR are two strengths of an HDR-style look made for the panel type (a look, not real HDR)
 - Dark-scene lift, highlight boost and contrast recovery for SDR and HDR videos. Black stays black and white stays white
@@ -189,6 +191,7 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 - Dark interface in two styles, with Frosted Glass, Acrylic or Mica. See [Make it yours](#make-it-yours)
 - Taskbar controls, Jump Lists and Windows media controls
 - Picture-in-Picture, multiple windows, Touch Mode and a command palette
+- Player keys that do two things: click back or forward for the previous or next chapter, or hold them to wind at 4×
 - Keyboard shortcuts and mouse actions you can change
 
 ## Make it yours
@@ -201,6 +204,8 @@ Pick a look and RVL keeps it. Everything here is under **Personalise** and **Def
 | :---: | :---: |
 | <img src="docs/images/video-player.jpg" alt="RVL in the Windows style with a slim control bar" width="430"> | <img src="docs/images/video-player-ios.jpg" alt="RVL in the iOS-inspired style with floating glass controls" width="430"> |
 | <img src="docs/images/video-settings.jpg" alt="Effects window in the Windows style" width="430"> | <img src="docs/images/video-settings-ios.jpg" alt="Effects window in the iOS-inspired style" width="430"> |
+
+**Color palettes.** One click changes the whole look together: RVL Blue, Terracotta, Orange, Lime or Sunset.
 
 **Your colors and glass.** Choose a highlight color, use the one from Windows, or mix your own. Set how clear or solid the glass is, and pick Frosted Glass, Acrylic or Mica behind it. Prefer no see-through at all? Turn on solid panels.
 
@@ -264,9 +269,19 @@ All of these can be changed in **Preferences**, and the skip length and volume s
 | `A` / `S` | Next audio / subtitle track | `Shift+S` | Snapshot |
 | `G` / `H` | Subtitle timing ∓10 ms | `I` / `O` | Trim start / end |
 
+**Player keys**
+
+| Key | Click | Hold |
+| :---: | --- | --- |
+| ⏮ | Previous file. A single file starts again from 0 | |
+| ⏪ | Previous chapter, or skip back if there are no chapters | Go back at 4× |
+| ⏩ | Next chapter, or skip forward if there are no chapters | Go forward at 4× |
+| ⏭ | Next file. A single file starts again from 0 | |
+
 ## Known limitations
 
 - Windows only
+- RVL guesses the kind of video from its name, length, shape and details, so an unusual file can get the wrong profile. Correct it under **Video → Video Profile → This Video Is**
 - No internet streaming, Chromecast or DLNA. Files in a shared network folder do work once you allow them
 - Graphics-card upscaling needs an NVIDIA RTX or Intel GPU and Direct3D 11. There is no AMD driver upscaling; use the built-in FSR instead
 - While a video is paused, seeking and frame stepping use the card's normal scaling until you press play

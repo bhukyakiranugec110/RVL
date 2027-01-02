@@ -108,7 +108,8 @@ class LibraryView(QWidget):
 
         batch_row = QHBoxLayout()
         self.lbl_sel_count = ElidedLabel("Tip: Ctrl/Shift-click multiple tracks or folders to queue together")
-        self.lbl_sel_count.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        self.lbl_sel_count.setProperty("quiet", True)
+        self.lbl_sel_count.setStyleSheet("font-size: 11px;")
         self.btn_batch_play = QPushButton("Play Selected")
         self.btn_batch_play.setIcon(line_icon("play", 14, "#FFFFFF"))
         self.btn_batch_next = QPushButton("Play Next")

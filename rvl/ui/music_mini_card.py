@@ -8,9 +8,9 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
-from rvl.ui.icons import draw_line_icon
+from rvl.ui.icons import draw_line_icon, parse_ui_color
 from rvl.ui.liquid_glass import ElidedLabel, GlassPillButton
-from rvl.ui.tokens import LiquidThemePalette, os_prefers_transparency, resolve_liquid_palette, ui_font
+from rvl.ui.tokens import LiquidThemePalette, os_prefers_transparency, resolve_liquid_palette, surface, ui_font
 
 
 class _MiniCirclePlayBtn(QPushButton):
@@ -219,7 +219,7 @@ class MusicMiniCard(QWidget):
 
         self.btn_prev = GlassPillButton("", icon_name="prev", flat=True, icon_size=15)
         self.btn_prev.setFixedSize(32, 32)
-        self.btn_prev.setToolTip("Previous Track")
+        self.btn_prev.setToolTip("Previous")
         self.btn_prev.clicked.connect(self.prev_requested.emit)
 
         self.btn_play = _MiniCirclePlayBtn(self)
@@ -228,7 +228,7 @@ class MusicMiniCard(QWidget):
 
         self.btn_next = GlassPillButton("", icon_name="next", flat=True, icon_size=15)
         self.btn_next.setFixedSize(32, 32)
-        self.btn_next.setToolTip("Next Track")
+        self.btn_next.setToolTip("Next")
         self.btn_next.clicked.connect(self.next_requested.emit)
 
         self.btn_pin = GlassPillButton("", icon_name="pin_filled", flat=True, icon_size=13)
@@ -381,7 +381,7 @@ class MusicMiniCard(QWidget):
         elif pal.is_light:
             p.fillPath(path, QColor(255, 255, 255, 168))
         else:
-            p.fillPath(path, QColor(14, 10, 26, 132))
+            p.fillPath(path, parse_ui_color(surface("rgba(14, 10, 26, 132)")))
 
         # Subtle bottom accent progress hairline inside glass capsule
         if self._progress > 0.01:

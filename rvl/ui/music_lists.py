@@ -327,7 +327,7 @@ class TrackDelegate(QStyledItemDelegate):
             )
             width -= aw + 14
         p.setFont(self._ft)
-        p.setPen(QColor(pal.accent) if cur else QColor(255, 255, 255, 240))
+        p.setPen(QColor(pal.accent_text) if cur else QColor(255, 255, 255, 240))
         two = bool(artist)
         tr = QRectF(x, r.top() + (8 if two else 0), width, 18 if two else r.height())
         p.drawText(tr, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._mt.elidedText(title, Qt.TextElideMode.ElideRight, width))
@@ -611,9 +611,11 @@ class MusicBrowsePage(QWidget):
         self.lbl_title.setStyleSheet(f"color: {pal.text_primary}; background: transparent;")
         self.lbl_count.setStyleSheet(f"color: {pal.text_muted}; background: transparent; padding-bottom: 4px;")
         self.lbl_empty.setStyleSheet(f"color: {pal.text_secondary}; background: transparent;")
+        focus = "rgba(255,255,255,90)" if pal.slider_fill == "#FFFFFF" else pal.slider_fill
         self.search.setStyleSheet(
             "QLineEdit { background: rgba(255,255,255,16); border: 1px solid rgba(255,255,255,30); border-radius: 10px;"
-            " padding: 0 10px; color: #FFFFFF; font-size: 12px; } QLineEdit:focus { border-color: rgba(255,255,255,90); }"
+            " padding: 0 10px; color: #FFFFFF; font-size: 12px; }"
+            f"QLineEdit:focus {{ border-color: {focus}; }}"
         )
 
     # ---- data ----

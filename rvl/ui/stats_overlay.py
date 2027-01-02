@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_window_region
 from rvl.ui.icons import line_icon
-from rvl.ui.tokens import os_prefers_transparency, ui_font
+from rvl.ui.tokens import os_prefers_transparency, small_text, surface, ui_font
 
 Snap = dict[str, Any]
 
@@ -565,7 +565,7 @@ class _Graph(QWidget):
                 path.lineTo(pt) if pen_down else path.moveTo(pt)
                 pen_down = True
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(_LINE), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setPen(QPen(QColor(small_text(_LINE)), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             p.drawPath(path)
         if hover is not None:
             x = self._x(hover, plot)
@@ -676,19 +676,7 @@ class StatsOverlayWidget(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         self.card = QFrame()
         self.card.setObjectName("StatsOverlayCard")
-        self.card.setStyleSheet(
-            f"""
-            QFrame#StatsOverlayCard {{ background-color: rgba(13, 15, 21, 214); border: none; border-radius: 14px; }}
-            QLabel {{ background: transparent; border: none; color: {_INK}; font-size: 12px; }}
-            QLabel#StatsHead {{ font-size: 14px; font-weight: 600; }}
-            QLabel#StatsAdvice, QLabel#StatsKey {{ color: {_INK_2}; }}
-            QLabel#StatsSection {{ font-weight: 600; }}
-            QPushButton {{ background: transparent; border: none; border-radius: 8px; color: {_INK_2}; font-size: 12px; padding: 5px 11px; min-height: 0; }}
-            QPushButton:hover {{ background: rgba(255,255,255,24); color: {_INK}; }}
-            QPushButton:checked {{ background: rgba(255,255,255,34); color: {_INK}; font-weight: 600; }}
-            QScrollArea, QStackedWidget, QWidget#StatsBody {{ background: transparent; border: none; }}
-            """
-        )
+        self.restyle()
         root.addWidget(self.card)
         col = QVBoxLayout(self.card)
         col.setContentsMargins(14, 11, 14, 12)
@@ -818,6 +806,23 @@ class StatsOverlayWidget(QWidget):
         self.pages.setCurrentIndex(index)
         self.scroll.verticalScrollBar().setValue(0)
         self._reflow()
+
+    def restyle(self) -> None:
+        """Card colours of the colour palette in use; the good / warning / bad colours never change."""
+        self.card.setStyleSheet(
+            f"""
+            QFrame#StatsOverlayCard {{ background-color: {surface("rgba(13, 15, 21, 214)", over_video=True)}; border: none; border-radius: 14px; }}
+            QLabel {{ background: transparent; border: none; color: {_INK}; font-size: 12px; }}
+            QLabel#StatsHead {{ font-size: 14px; font-weight: 600; }}
+            QLabel#StatsAdvice, QLabel#StatsKey {{ color: {_INK_2}; }}
+            QLabel#StatsSection {{ font-weight: 600; }}
+            QPushButton {{ background: transparent; border: none; border-radius: 8px; color: {_INK_2}; font-size: 12px; padding: 5px 11px; min-height: 0; }}
+            QPushButton:hover {{ background: rgba(255,255,255,24); color: {_INK}; }}
+            QPushButton:checked {{ background: rgba(255,255,255,34); color: {_INK}; font-weight: 600; }}
+            QScrollArea, QStackedWidget, QWidget#StatsBody {{ background: transparent; border: none; }}
+            """
+        )
+        self.update()
 
     def update_snapshot(self, snap: Snap) -> None:
         snap = dict(snap or {})

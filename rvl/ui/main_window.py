@@ -61,6 +61,7 @@ from rvl.config.settings import (
     AppConfig,
     ConfigStore,
     apply_audio_profile_to_config,
+    apply_content_look,
     apply_output_profile_to_audio,
     RESET_AREAS,
     apply_setup,
@@ -68,9 +69,12 @@ from rvl.config.settings import (
     format_crop_label,
     reset_area,
     save_current_to_output_profile,
+    settle_video_look,
 )
+from rvl.config.video_looks import CONTENT_LABELS
 from rvl.engine.audio_metadata import AudioDetails, ParsedLyrics
 from rvl.engine.content_classifier import ContentCategory, ContentClassification, classify_media
+from rvl.engine.video_kind import VideoKind, detect_video_kind
 from rvl.engine.dll_loader import get_resource_path
 from rvl.engine.audiophile import log_freqs, peq_response_db, set_audiophile_mode
 from rvl.engine.dac_probe import read_windows_volume_db
@@ -123,7 +127,10 @@ from rvl.ui.defaults_choices import (
     window_choice,
 )
 from rvl.ui.frost import FROST_EVENTS, FrostGlass
-from rvl.ui.material import SOLID_BG, MaterialRoot, window_material
+from rvl.ui.frosted_popups import HINT, LIST, FrostedPopups
+from rvl.ui.look_picker import choose_look, current_choice, look_choices
+from rvl.ui.material import MaterialRoot, solid_bg, window_material
+from rvl.ui.palette_dots import ICON_PREFIX, palette_icon
 from rvl.ui.music_lists import add_menu_item, clean_names
 from rvl.ui.music_mini_card import MusicMiniCard
 from rvl.ui.pip_overlay import PipMiniControls
@@ -136,15 +143,21 @@ from rvl.ui.tokens import (
     ACCENT_PRESETS,
     APP_STYLE_LABELS,
     APPEARANCE_PRESET_LABELS,
+    COLOR_PALETTES,
+    RVL_BLUE,
     LiquidThemePalette,
     VideoStyleTokens,
     os_prefers_transparency,
     resolve_video_style_tokens,
     accent_hex,
+    color_palette,
+    palette_by_id,
     set_force_transparency,
     set_look_choices,
 )
 from rvl.ui.touch_controller import TouchGestureController
+from rvl.ui.transport_keys import Winder
+from rvl.ui.video_fit import VideoFit
 from rvl.ui.video_surface import IdleLogoView, VideoSurface
 from rvl.ui.window_fit import fit_to_screen, visible_window_rect
 
@@ -292,13 +305,16 @@ class MainWindow(QMainWindow):
         self._audio_analysis_started_for: tuple[int, str] | None = None
         self._cached_cover_art_path: str = ""
         self._last_classified_key: str = ""
+        self._video_kind = VideoKind("", "")
+        self._video_kind_key: tuple[Any, ...] = ()
+        self._kind_choices: dict[str, str] = {}  # what the user said a file is, also in private mode
         self._content_auto_was_on: bool = bool(self.config.audio.content_auto_mode)
         self._last_classification: ContentClassification | None = None
         self._sleep_timer_remaining_sec: int = 0
         self._device_name_cache: tuple[str, str] = ("", "")
 
         set_force_transparency(bool(getattr(config.interface, "force_transparency", False)))
-        set_look_choices(config.interface.accent_color, config.interface.glass_solidity)
+        set_look_choices(config.interface.accent_color, config.interface.glass_solidity, config.interface.color_palette)
         self._seen_os_transparency: bool = os_prefers_transparency()
         self._caption_rgb: tuple[int, int, int] | None = None
         self.setWindowTitle(__app_name__)
@@ -307,6 +323,7 @@ class MainWindow(QMainWindow):
         if ico.is_file():
             self.setWindowIcon(QIcon(str(ico)))
 
+        self.winder = Winder(self)
         self._build_ui(initial_pm)
         self._build_menus()
 
@@ -319,7 +336,8 @@ class MainWindow(QMainWindow):
         self.video_surface.winId()
         self.mpv = MpvController(int(self.video_surface.winId()), self.config, self)
         self.frost = FrostGlass(self)
-        self.media_stack.currentChanged.connect(lambda _i: self.frost.schedule())
+        self.frosted_popups = FrostedPopups(self)
+        self.media_stack.currentChanged.connect(self._on_view_changed)
         self._connect_mpv_signals()
         self._rebuild_shortcuts()
         self._apply_start_playback()
@@ -515,7 +533,7 @@ class MainWindow(QMainWindow):
         mat.configure(backdrop, self._current_video_tokens().effective_transparency)
         root = self.centralWidget()
         if isinstance(root, MaterialRoot):
-            root.solid = QColor(SOLID_BG[mat.backdrop])
+            root.solid = QColor(solid_bg(mat.backdrop))
         self._repaint_window_material()
         self.frost.sync()
 
@@ -531,7 +549,7 @@ class MainWindow(QMainWindow):
         if self._is_pip or self._is_fullscreen:
             return
         mat = window_material()
-        c = mat.caption_color(self, SOLID_BG[mat.backdrop])
+        c = mat.caption_color(self, solid_bg(mat.backdrop))
         rgb = (c.red(), c.green(), c.blue())
         if rgb != self._caption_rgb:
             self._caption_rgb = rgb
@@ -691,7 +709,6 @@ class MainWindow(QMainWindow):
         self.status_badge = self.control_bar.status_badge
         self.btn_play = self.control_bar.btn_play
         self.btn_prev = self.control_bar.btn_prev
-        self.btn_stop = self.control_bar.btn_stop
         self.btn_next = self.control_bar.btn_next
         self.btn_effects = self.control_bar.btn_effects
         self.btn_mute = self.control_bar.btn_mute
@@ -713,6 +730,9 @@ class MainWindow(QMainWindow):
         self.audio_view.play_pause_requested.connect(self.toggle_play_pause)
         self.audio_view.prev_requested.connect(self.play_previous)
         self.audio_view.next_requested.connect(self.play_next)
+        self.audio_view.chapter_requested.connect(self.winder.chapter)
+        self.audio_view.wind_started.connect(self.winder.start)
+        self.audio_view.wind_ended.connect(self.winder.stop)
         self.audio_view.seek_requested.connect(lambda s: self.mpv.seek_absolute(s))
         self.audio_view.volume_changed.connect(self._on_volume_slider)
         self.audio_view.mute_toggled.connect(self.toggle_mute)
@@ -769,11 +789,11 @@ class MainWindow(QMainWindow):
         self.video_surface.mouse_moved.connect(self._on_fullscreen_mouse_move)
         self.video_surface.mouse_left.connect(self._on_fullscreen_mouse_leave)
         self.video_surface.resize_settled.connect(self._on_video_surface_resize_settled)
+        self.video_fit = VideoFit(self.video_surface, lambda: self.mpv.drawn_size, self)
         self.video_surface.files_dropped.connect(lambda paths: self.open_external_targets(paths, replace=True))
         self.video_surface.context_menu_requested.connect(self._show_context_menu)
 
         self.control_bar.play_pause_clicked.connect(self.toggle_play_pause)
-        self.control_bar.stop_clicked.connect(self.stop_playback)
         self.control_bar.prev_clicked.connect(self.play_previous)
         self.control_bar.next_clicked.connect(self.play_next)
         self.control_bar.seek_requested.connect(lambda s: self.mpv.seek_absolute(s))
@@ -784,7 +804,6 @@ class MainWindow(QMainWindow):
         self.control_bar.status_badge_clicked.connect(lambda: self._toggle_status_popup(self.control_bar))
 
         self.fs_controller.play_pause_clicked.connect(self.toggle_play_pause)
-        self.fs_controller.stop_clicked.connect(self.stop_playback)
         self.fs_controller.prev_clicked.connect(self.play_previous)
         self.fs_controller.next_clicked.connect(self.play_next)
         self.fs_controller.seek_requested.connect(lambda s: self.mpv.seek_absolute(s))
@@ -805,8 +824,10 @@ class MainWindow(QMainWindow):
         self.ios_dock.play_pause_clicked.connect(self.toggle_play_pause)
         self.ios_dock.prev_clicked.connect(self.play_previous)
         self.ios_dock.next_clicked.connect(self.play_next)
-        self.ios_dock.seek_back_10.connect(lambda: self._skip(-1))
-        self.ios_dock.seek_fwd_10.connect(lambda: self._skip(1))
+        for bar in (self.control_bar, self.fs_controller, self.ios_dock):
+            bar.chapter_clicked.connect(self.winder.chapter)
+            bar.wind_started.connect(self.winder.start)
+            bar.wind_ended.connect(self.winder.stop)
         self.ios_dock.seek_requested.connect(lambda s: self.mpv.seek_absolute(s))
         self.ios_dock.volume_changed.connect(self._on_volume_slider)
         self.ios_dock.mute_clicked.connect(self.toggle_mute)
@@ -979,6 +1000,8 @@ class MainWindow(QMainWindow):
         m_video = mb.addMenu("&Video")
         self.video_track_menu = m_video.addMenu("Video Track")
         self.video_track_menu.aboutToShow.connect(lambda: self._populate_track_menu(self.video_track_menu, "video"))
+        self.look_menu = m_video.addMenu("Video Profile")
+        self.look_menu.aboutToShow.connect(lambda: self._populate_look_menu(self.look_menu))
         self.profile_menu = m_video.addMenu("Quality Profile")
         self.profile_menu.aboutToShow.connect(self._populate_profile_menu)
         m_video.addSeparator()
@@ -1121,7 +1144,16 @@ class MainWindow(QMainWindow):
             style_grp.addAction(act)
             self._app_style_actions[sid] = act
 
-        m_app = m_pers.addMenu("Appearance Palette")
+        m_palette = m_pers.addMenu("Color Palette")
+        m_palette.setObjectName("PaletteMenu")
+        self._add_choices(
+            m_palette, [(p.id, p.name) for p in COLOR_PALETTES], lambda: color_palette().id, self._set_color_palette
+        )
+        for act, pal in zip(m_palette.actions(), COLOR_PALETTES):
+            act.setIcon(palette_icon(pal))
+            act.setProperty("icon_name", ICON_PREFIX + pal.id)
+
+        m_app = m_pers.addMenu("Background Colors")
         app_grp = QActionGroup(self)
         self._appearance_actions: dict[str, QAction] = {}
         cur_ap = getattr(self.config.interface, "appearance_preset", "auto")
@@ -1445,9 +1477,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, "act_start_fullscreen"):
             self.act_start_fullscreen.setChecked(sf)
         self._sync_choice_actions()
-        skip = self.config.interface.skip_seconds
-        self.ios_dock.btn_b10.set_icon_name(f"seek_back_{skip}")
-        self.ios_dock.btn_f10.set_icon_name(f"seek_fwd_{skip}")
         for bid, act in getattr(self, "_backdrop_actions", {}).items():
             act.setChecked(self.config.interface.win11_backdrop == bid)
         if hasattr(self, "act_force_glass"):
@@ -1770,6 +1799,7 @@ class MainWindow(QMainWindow):
     def play_index(self, idx: int) -> None:
         if not (0 <= idx < len(self.playlist.items)):
             return
+        self.winder.stop()  # before the speed of this file is remembered
         self._persist_current_resume()
         self._save_current_per_file_settings()
         self.playlist.current_index = idx
@@ -1803,6 +1833,7 @@ class MainWindow(QMainWindow):
         self._audio_analysis_started_for = None
         self._cached_cover_art_path = ""
         self._last_classified_key = ""
+        self._video_kind_key = ()
         self._last_classification = None
         self._hdr_banner_timer.stop()
         self._hdr_banner_counted_for_open = False
@@ -1837,20 +1868,27 @@ class MainWindow(QMainWindow):
 
     def play_next(self) -> None:
         nxt = self.playlist.next_index(manual=True)
-        if nxt is not None:
+        if len(self.playlist.items) == 1 and not self._idle:
+            self._play_from_start()
+        elif nxt is not None:
             self.play_index(nxt)
         else:
             self.mpv.show_osd("This is the last item in the playlist")
 
     def play_previous(self) -> None:
-        if self._position > 5.0:
-            self.mpv.seek_absolute(0.0)
-            return
+        """The one before in the folder or playlist. A single file, or the first one, starts again from 0."""
         prev = self.playlist.prev_index()
-        if prev is not None:
+        if prev is None:
+            return
+        if prev == self.playlist.current_index and not self._idle:
+            self._play_from_start()
+        else:
             self.play_index(prev)
-        elif self._position > 0.0:
-            self.mpv.seek_absolute(0.0)
+
+    def _play_from_start(self) -> None:
+        self.winder.stop()
+        self.mpv.seek_absolute(0.0)
+        self.mpv.set_paused(False)
 
     def toggle_play_pause(self) -> None:
         if self._idle and self.playlist.items:
@@ -1863,6 +1901,7 @@ class MainWindow(QMainWindow):
         self.mpv.play_pause()
 
     def stop_playback(self) -> None:
+        self.winder.stop()
         self._persist_current_resume()
         self._save_current_per_file_settings()
         self.mpv.stop()
@@ -1948,6 +1987,7 @@ class MainWindow(QMainWindow):
                 "aspect": self.config.video.aspect_override,
                 "rotate": int(self.config.video.rotate),
                 "speed": float(self.mpv.get_prop("speed", 1.0) or 1.0),
+                "overrides": (self.db.get_per_file_settings(item.path) or {}).get("overrides", {}),
             },
         )
 
@@ -2070,6 +2110,7 @@ class MainWindow(QMainWindow):
             self.playlist_panel.refresh()
             self._sync_audio_queue_ui()
             self._maybe_apply_smart_content_profile()
+            self._maybe_apply_video_look()
             if not item.is_audio_only and not item.disc_type and not self.config.interface.private_mode:
                 rec = self.db.get_library_item(item.path)
                 if not rec or not rec.sprite_path:
@@ -2136,6 +2177,8 @@ class MainWindow(QMainWindow):
             self._showing_hdr_popup = False
             self.hdr_banner.setVisible(False)
             self._update_sleep_inhibit(playing=False)
+            self._video_kind, self._video_kind_key = VideoKind("", ""), ()
+            self.mpv.video_kind = ""
             self.taskbar.update_play_pause_icon(True)
             self.taskbar.set_progress(0, 0, False, True)
         else:
@@ -2161,6 +2204,7 @@ class MainWindow(QMainWindow):
         self._current_tracks = tracks
         self._update_media_surface_mode()
         self._maybe_apply_smart_content_profile()
+        self._maybe_apply_video_look()
         self._refresh_telemetry_ui()
 
     def _on_chapters_changed(self, chapters: list[dict[str, Any]]) -> None:
@@ -2198,6 +2242,7 @@ class MainWindow(QMainWindow):
         self.store.save(self.config)
 
     def _on_file_loaded(self) -> None:
+        self.video_fit.watch()
         self.taskbar.ensure_thumb_buttons()
         self._update_sleep_inhibit(playing=(not self._paused))
         self._check_hdr_banner()
@@ -2207,6 +2252,9 @@ class MainWindow(QMainWindow):
         if item and not item.disc_type:
             self._apply_per_file_settings(item.path)
             self._maybe_apply_smart_content_profile()
+        if item:
+            self._maybe_apply_video_look(loaded=True)
+        if item and not item.disc_type:
             if not self.config.interface.private_mode:
                 self.db.record_history(item.path, item.title, self._position, self._duration)
 
@@ -2400,6 +2448,85 @@ class MainWindow(QMainWindow):
             if isinstance(lufs, (int, float)):
                 self._apply_cached_static_lufs_trim(float(lufs))
 
+    def _maybe_apply_video_look(self, loaded: bool = False) -> None:
+        """Recognise a movie, a series, anime or a short video and give it the look that suits it."""
+        item = self.playlist.current_item()
+        v = self.config.video
+        if self._is_closing or self._idle or item is None:
+            return
+        tracks = self._current_tracks
+        if not any(t.get("type") == "video" and not t.get("albumart") for t in tracks) and not item.disc_type:
+            return
+        length = self._duration
+        if loaded and length <= 0:
+            length = float(self.mpv.get_prop("duration", 0.0) or 0.0)
+        if length <= 0 and not loaded and not item.disc_type:
+            return  # its length tells a lot and arrives in a moment
+        on = v.auto_look and v.profile != "bit_perfect"
+        hdr = self.mpv.is_hdr_video()
+        key = (item.path, len(tracks), length > 0, hdr, on, v.profile)
+        if key == self._video_kind_key:
+            return
+        self._video_kind_key = key
+        saved = {} if self.config.interface.private_mode or item.disc_type else (self.db.get_per_file_settings(item.path) or {})
+        music = classify_media(
+            media_path=item.path, disc_type=item.disc_type, duration_sec=length, tracks=tracks, metadata=self._current_meta
+        ).category in (ContentCategory.MUSIC_AUDIO, ContentCategory.MUSIC_VIDEO)
+        self._video_kind = detect_video_kind(
+            item.path, disc_type=item.disc_type, duration_sec=length, tracks=tracks, metadata=self._current_meta,
+            is_hdr=hdr, is_music=music, override=self._kind_choices.get(item.path) or str(saved.get("video_kind", "")),
+        )
+        self.mpv.video_kind = self._video_kind.kind
+        if on and apply_content_look(v, self._video_kind.kind):
+            self.mpv.apply_config(self.config)
+        for panel in (self._effects_dialog, getattr(self, "_quick_effects", None)):
+            if panel is not None and panel.isVisible():
+                panel.refresh_from_config()
+
+    def _pick_video_look(self, choice: tuple[str, str]) -> None:
+        if not choose_look(self.config.video, choice):
+            return
+        self._on_live_config_updated()
+        for panel in (self._effects_dialog, getattr(self, "_quick_effects", None)):
+            if panel is not None and panel.isVisible():
+                panel.refresh_from_config()
+        self.mpv.show_osd(f"Video Profile: {dict(look_choices(self.config.video, self._video_kind.kind)).get(choice, choice[1])}")
+
+    def _say_video_kind(self, kind: str) -> None:
+        """The user says what this file is. "" goes back to recognising it."""
+        item = self.playlist.current_item()
+        if item is None:
+            return
+        self._kind_choices[item.path] = kind
+        if not self.config.interface.private_mode and not item.disc_type:
+            saved = self.db.get_per_file_settings(item.path) or {}
+            saved.setdefault("overrides", {}).pop("video_kind", None)
+            saved["video_kind"] = kind
+            self.db.save_per_file_settings(item.path, saved)
+        self._video_kind_key = ()
+        self._pick_video_look(("auto", ""))
+
+    def _populate_look_menu(self, menu: QMenu) -> None:
+        menu.clear()
+        v = self.config.video
+        now = current_choice(v)
+        for choice, text in look_choices(v, self._video_kind.kind):
+            act = menu.addAction(text.replace("&", "&&"), lambda checked=False, c=choice: self._pick_video_look(c))
+            act.setCheckable(True)
+            act.setChecked(choice == now)
+            if choice[0] == "auto":
+                sub = menu.addMenu("This Video Is")
+                item = self.playlist.current_item()
+                sub.setEnabled(item is not None and not self._idle and not item.is_audio_only)
+                mine = self._video_kind.kind if self._video_kind.by_hand else None
+                seen = CONTENT_LABELS.get(self._video_kind.kind, "something else")
+                first = "Let RVL recognise it" if mine is not None else f"Recognised: {seen}"
+                for kind, label in (("", first), *CONTENT_LABELS.items(), ("other", "Something Else")):
+                    a = sub.addAction(label, lambda checked=False, k=kind: self._say_video_kind(k))
+                    a.setCheckable(True)
+                    a.setChecked(kind == "" if mine is None else (kind == (mine or "other")))
+                menu.addSeparator()
+
     def _maybe_apply_smart_content_profile(self) -> None:
         if self._is_closing or self._idle:
             return
@@ -2567,7 +2694,17 @@ class MainWindow(QMainWindow):
             reduce_motion=bool(getattr(ic, "reduce_motion", False)),
             is_light=False,
             backdrop=getattr(ic, "win11_backdrop", "acrylic"),
+            over_video=self._video_in_front(),
         )
+
+    def _video_in_front(self) -> bool:
+        return self.media_stack.currentWidget() is self.video_surface
+
+    def _on_view_changed(self, _index: int) -> None:
+        self.frost.schedule()
+        # Glass over a playing video has only a hint of the palette's colour; everywhere else it has all of it.
+        if self._ui_ready and color_palette().id != RVL_BLUE:
+            self._sync_app_style(apply_qss=False)
 
     def _should_show_ios_video_ui(self) -> bool:
         if not self._is_ios_video_style():
@@ -2840,6 +2977,7 @@ class MainWindow(QMainWindow):
             nxt = "auto" if cur == "sdr_to_hdr" else "sdr_to_hdr"
 
         self.config.video.hdr_mode = nxt
+        settle_video_look(self.config.video)
         self.mpv.apply_config(self.config)
         self.store.save(self.config)
         self._check_hdr_banner()
@@ -3012,6 +3150,7 @@ class MainWindow(QMainWindow):
     def _on_video_surface_resize_settled(self, _size) -> None:
         if self._is_closing:
             return
+        self.video_fit.watch()
         if self._is_fullscreen and not self._fs_transitioning:
             if self._should_show_ios_video_ui():
                 self.fs_controller.hide_immediately()
@@ -3282,13 +3421,8 @@ class MainWindow(QMainWindow):
             if not popup_open:
                 event.ignore()
                 return True
-        if isinstance(watched, QWidget) and watched.isWindow() and watched.metaObject().className() == "QComboBoxPrivateContainer":
-            # Keep all combo-box dropdown popups 100% solid opaque for readability over underlying controls.
-            if et in (QEvent.Type.Polish, QEvent.Type.Show):
-                watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
-                watched.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
-                watched.setAutoFillBackground(True)
-                watched.setStyleSheet("QComboBoxPrivateContainer { background-color: #181B24; border: 1px solid rgba(255, 255, 255, 36); }")
+        if et == QEvent.Type.Polish and isinstance(watched, QWidget) and watched.metaObject().className() in (LIST, HINT):
+            self.frosted_popups.dress(watched, watched.metaObject().className())
         elif et == QEvent.Type.Show and isinstance(watched, QDialog):
             fit_to_screen(watched)
         elif isinstance(watched, QMenu):
@@ -3296,6 +3430,11 @@ class MainWindow(QMainWindow):
                 prepare_translucent_menu(watched)
             elif et == QEvent.Type.Show:
                 tok = self._current_video_tokens()
+                over = color_palette().id != RVL_BLUE and self._video_in_front()
+                if bool(watched.property("overVideo")) != over:
+                    watched.setProperty("overVideo", over)
+                    watched.style().unpolish(watched)
+                    watched.style().polish(watched)
                 m_hwnd = int(watched.winId())
                 m_key = (not tok.is_light, tok.dwm_bar_mode, tok.effective_transparency, watched.width(), watched.height(), tok.menu_radius)
                 if watched.property("_rvl_menu_dwm_key") != m_key:
@@ -3496,12 +3635,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "music_mini_card"):
             self.music_mini_card.apply_palette(pal)
         if hasattr(self, "idle_logo_view"):
-            idle_a = "#1E293B" if (pal.preset_id == "auto" and not pal.is_light) else pal.accent
-            idle_b = "#0F172A" if (pal.preset_id == "auto" and not pal.is_light) else pal.accent_secondary
             self.idle_logo_view.apply_palette_colors(
                 base_hex=pal.canvas_base,
-                accent=idle_a,
-                secondary=idle_b,
+                accent=pal.home_glow[0],
+                secondary=pal.home_glow[1],
                 is_light=pal.is_light,
             )
 
@@ -3563,6 +3700,8 @@ class MainWindow(QMainWindow):
         self._menubar_host.apply_video_tokens(tok, owner=self, allow_topmost=self._is_always_on_top())
         self.fs_controller.apply_video_tokens(tok, owner=self, allow_topmost=self._is_fullscreen or self._is_always_on_top())
         self.status_popup.apply_video_tokens(tok)
+        self.stats_overlay.restyle()
+        self.pip_controls.restyle()
         for ov in (self.ios_scrim, self.ios_top_bar, self.ios_dock, self.ios_menu_capsule, self.ios_toast, self.ios_hud):
             ov.apply_video_tokens(tok, allow_topmost=self._is_fullscreen or self._is_always_on_top())
         fx_tok = self._effects_tokens()
@@ -3843,7 +3982,7 @@ class MainWindow(QMainWindow):
     def _apply_runtime_appearance(self, *, reapply_qss: bool = True) -> None:
         ic = self.config.interface
         set_force_transparency(bool(getattr(ic, "force_transparency", False)))
-        set_look_choices(ic.accent_color, ic.glass_solidity)
+        set_look_choices(ic.accent_color, ic.glass_solidity, ic.color_palette)
         # Dark-only: the retired Frost light palette falls back to Auto.
         if getattr(ic, "appearance_preset", "auto") == "frost":
             ic.appearance_preset = "auto"
@@ -3965,7 +4104,9 @@ class MainWindow(QMainWindow):
         from rvl.ui.dialogs.defaults_dialog import PAGES, DefaultsDialog
 
         if self._defaults_dialog is None:
-            self._defaults_dialog = DefaultsDialog(self, tokens=self._current_video_tokens())
+            self._defaults_dialog = DefaultsDialog(
+                self, tokens=self._current_video_tokens(), page=PAGES.index(page) if page in PAGES else 0
+            )
         if page in PAGES:
             self._defaults_dialog.show_page(PAGES.index(page))
         self._defaults_dialog.show()
@@ -4022,6 +4163,11 @@ class MainWindow(QMainWindow):
         self.config.interface.volume_step = int(step)
         self._keep_choice(f"Volume step: {step}%")
 
+    def _set_color_palette(self, palette_id: str) -> None:
+        """One click changes the whole look. A highlight colour or glow the user picked stays on top."""
+        self.config.interface.color_palette = palette_by_id(palette_id).id
+        self._apply_look_choices()
+
     def _set_accent_color(self, value: str) -> None:
         self.config.interface.accent_color = value
         self._apply_look_choices()
@@ -4038,6 +4184,8 @@ class MainWindow(QMainWindow):
     def _apply_look_choices(self) -> None:
         self._apply_runtime_appearance(reapply_qss=True)
         self._sync_ui_from_config()
+        if self._defaults_dialog is not None and self._defaults_dialog.isVisible():
+            self._defaults_dialog.refresh()  # its circles show the choice, also when it was made in a menu
         self.store.save(self.config)
 
     def _refresh_open_effects(self) -> None:
@@ -5128,6 +5276,7 @@ class MainWindow(QMainWindow):
         for spd in (0.5, 1.0, 1.25, 1.5, 2.0, 4.0):
             spd_sub.addAction(f"{spd:.2f}x", lambda checked=False, s=spd: self._set_speed(s))
 
+        self._populate_look_menu(menu.addMenu("Video Profile"))
         prof_sub = menu.addMenu("Quality Profile")
         for pid, prof in QUALITY_PROFILES.items():
             a = prof_sub.addAction(prof.name, lambda checked=False, p=pid: self._set_quality_profile(p))
@@ -5337,6 +5486,7 @@ class MainWindow(QMainWindow):
             self._content_auto_was_on = True
             self._maybe_apply_smart_content_profile()
         self._content_auto_was_on = auto_on
+        self._maybe_apply_video_look(loaded=True)  # only acts when something about it changed
         set_network_folders_allowed(self.config.playlist.network_folders)
         self.mpv.apply_config(self.config)
         self._sync_ui_from_config()

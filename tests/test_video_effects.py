@@ -114,7 +114,9 @@ def test_sdr_to_hdr_really_expands_on_an_hdr_screen() -> None:
 def test_looks_never_cut_a_real_hdr_screen_down(look: str) -> None:
     cfg = AppConfig()
     apply_color_profile_to_config(cfg.video, look)
-    assert float(_opts(cfg, "oled", hdr_video=True, windows_hdr=True, peak=900)["target-peak"]) == 900
+    peak = _opts(cfg, "oled", hdr_video=True, windows_hdr=True, peak=900)["target-peak"]
+    # None also leaves the panel tuning out, so the video engine asks the screen itself
+    assert peak == "auto" if look == "None" else float(peak) == 900
 
 
 def test_limited_range_does_not_use_the_black_picture_setting() -> None:

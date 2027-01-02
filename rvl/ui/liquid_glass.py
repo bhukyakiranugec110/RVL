@@ -46,6 +46,11 @@ def _lerp_color(c0: QColor, c1: QColor, t: float) -> QColor:
     )
 
 
+def is_white_like(c: QColor) -> bool:
+    """RVL Blue's music buttons are white: they are painted as white glass, not as a coloured gradient."""
+    return c.isValid() and c.lightnessF() > 0.72 and c.saturation() < 40
+
+
 class LiquidMeshBackdrop(QWidget):
     """GPU-friendly multi-blob drifting blurred color aura with 800 ms color crossfade."""
 
@@ -463,7 +468,7 @@ class GlassPillButton(QPushButton):
 
         if self._primary:
             c1 = QColor(pal.accent)
-            is_bright_white = c1.isValid() and c1.lightnessF() > 0.72 and not pal.is_light
+            is_bright_white = is_white_like(c1) and not pal.is_light
             glow_c = QColor(pal.accent)
             glow_c.setAlpha(48 if is_bright_white else 95)
             p.setPen(Qt.PenStyle.NoPen)
@@ -486,7 +491,7 @@ class GlassPillButton(QPushButton):
 
             p.setPen(QPen(QColor(255, 255, 255, 145 if is_bright_white else 115), 1.0))
             p.drawPath(path)
-            fg = "#0F172A" if is_bright_white else "#FFFFFF"
+            fg = pal.accent_ink
         else:
             is_on = self.isChecked() or self._active_tint
             if pal.is_light:
@@ -501,7 +506,7 @@ class GlassPillButton(QPushButton):
                     bg = QColor(255, 255, 255, int(round(48 + 16 * self._hover_frac)))
                 else:
                     bg = QColor(255, 255, 255, int(round(20 + 18 * self._hover_frac)))
-                fg = "#FFFFFF"
+                fg = pal.text_primary
                 bdr = QColor(255, 255, 255, 72 if is_on else 42)
             if self._flat:
                 if not pal.is_light:
@@ -738,7 +743,7 @@ class GlassVolumeSlider(QSlider):
 
         # Active track fill
         fill_w = max(4.0, track_w * ratio)
-        p.setBrush(QColor(pal.accent) if pal.is_light else QColor("#FFFFFF"))
+        p.setBrush(QColor(pal.slider_fill))
         p.drawRoundedRect(QRectF(margin, cy - 2.2, fill_w, 4.4), 2.2, 2.2)
 
         # Pill-shaped glossy glass thumb
