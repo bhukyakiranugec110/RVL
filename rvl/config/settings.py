@@ -757,6 +757,7 @@ class VideoConfig:
     cscale: str = "ewa_lanczos"
     dscale: str = "mitchell"
     upscale_preset: str = "high"
+    keep_smooth: bool = True  # use a lighter upscaler when this PC cannot draw the frames in time
     custom_shaders: list[str] = field(default_factory=list)
     custom_shader_folder: str = ""
     deband: bool = False
@@ -937,6 +938,7 @@ class PlaylistConfig:
     repeat_mode: str = "off"  # off | one | all
     shuffle: bool = False
     auto_advance: bool = True
+    network_folders: bool = False  # open files on a NAS or another PC
     recursive_folder: bool = True
 
 

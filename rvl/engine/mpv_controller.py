@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import sys
 import threading
+from collections import deque
 import time
 from typing import Any
 
@@ -41,6 +42,7 @@ from rvl.engine.option_mapper import (
     is_4k_uhd_source,
     is_crop_ratio_matching_shape,
     plan_driver_upscale,
+    playback_load_level,
     scale_crop_rect,
     should_bypass_upscaling_shaders,
 )
@@ -119,7 +121,6 @@ def _sample_win32_proc_sys() -> dict[str, Any]:
     """Read lightweight process RAM/CPU times and system RAM via kernel32 (zero external deps)."""
     out: dict[str, Any] = {
         "pid": os.getpid(),
-        "proc_threads": threading.active_count(),
         "proc_ws_mb": 0.0,
         "proc_private_mb": 0.0,
         "proc_peak_ws_mb": 0.0,
@@ -254,6 +255,12 @@ class MpvController(QObject):
         self.refresh_display_telemetry()
         self._is_integrated_gpu = False
         self._gpu_name = ""
+        self._gpu_frame_ms = 0.0
+        self._gpu_time_thread: threading.Thread | None = None
+        self._load_levels: dict[tuple, int] = {}  # learned this session, see _watch_load
+        self._load_last_drops: int | None = None
+        self._load_recent: deque[int] = deque(maxlen=6)  # frames missed in each of the last seconds
+        self._load_quiet_until = 0.0
         self._driver_vendor = ""  # driver AI upscaler of the GPU that draws: "nvidia" (RTX), "intel" or ""
         self._driver_scale = 0.0
         self._driver_vf: list[str] = []
@@ -320,6 +327,11 @@ class MpvController(QObject):
         self._bind_observers()
         self.apply_config(self.config, initial=True)
         self.sync_input_bindings(self.config)
+
+        self._load_timer = QTimer(self)
+        self._load_timer.setInterval(1000)
+        self._load_timer.timeout.connect(self._watch_load)
+        self._load_timer.start()
 
         self._stats_timer = QTimer(self)
         self._stats_timer.setInterval(500)
@@ -635,6 +647,7 @@ class MpvController(QObject):
             if not self._suppress_eof_until_load:
                 self.eof_reached.emit(reason)
         elif ev_name == "seek":
+            self._load_quiet_until = time.monotonic() + 2.0  # frames are skipped on purpose here
             self._enter_driver_still()
         elif ev_name == "playback-restart":
             self._run_pending_step()
@@ -1068,6 +1081,7 @@ class MpvController(QObject):
             driver_vendor=self._usable_driver_vendor("upscale"),
             rtx_hdr_ok=self._usable_driver_vendor("hdr") == "nvidia",
             hdr_source=self._hdr_source,
+            measured_load_level=self._load_levels.get(self._load_key(), 0),
         )
         self._driver_scale = self._plan_driver_scale(eff_source_size, disp_size)
         self._driver_vf = list(opts["vf"])
@@ -1213,8 +1227,11 @@ class MpvController(QObject):
             return f"{name} is ready. It starts with the next video."
         if self._driver_scale <= 0.0:
             return f"{name} is ready. This video already fills your screen, so it is not needed."
+        if self._driver_still:
+            return f"{name} needs moving video, so this paused frame uses normal scaling until you press play."
         w, h = self._video_width, self._video_height
-        return f"{name} is on: {w}x{h} to {round(w * self._driver_scale)}x{round(h * self._driver_scale)}."
+        status = f"{name} is on: {w}x{h} to {round(w * self._driver_scale)}x{round(h * self._driver_scale)}."
+        return f"{status} Experimental: not yet tested on an RTX card." if self._driver_vendor == "nvidia" else status
 
     def _add_frost(self, opts: dict[str, Any]) -> None:
         """Frosted Glass is the last shader, so it blurs the finished picture."""
@@ -2004,11 +2021,11 @@ class MpvController(QObject):
             except (TypeError, ValueError):
                 fps = 0.0
             try:
-                drops = int(_safe_prop("frame-drop-count") or 0)
+                drops = int(_safe_prop("decoder-frame-drop-count") or 0)
             except (TypeError, ValueError):
                 drops = 0
             try:
-                vo_drops = int(_safe_prop("vo-drop-frame-count") or 0)
+                vo_drops = int(_safe_prop("frame-drop-count") or 0)
             except (TypeError, ValueError):
                 vo_drops = 0
             try:
@@ -2562,6 +2579,10 @@ class MpvController(QObject):
                 "gpu_api": v_cfg.gpu_api,
                 "fbo_format": fbo_fmt,
                 "is_integrated_gpu": bool(self._is_integrated_gpu),
+                "gpu_name": self._gpu_name,
+                "load_level": self.load_level(),
+                "gpu_frame_ms": 0.0 if idle or is_audio_only else self._gpu_frame_ms,
+                "driver_upscale_active": self.driver_upscaler_name() if self._driver_scale > 0.0 else "",
                 "dither": dither_live,
                 "dither_depth": dither_depth_live,
                 "deband_summary": deband_sum,
@@ -2823,7 +2844,6 @@ class MpvController(QObject):
                 "proc_private_mb": ps["proc_private_mb"],
                 "proc_peak_ws_mb": ps["proc_peak_ws_mb"],
                 "proc_cpu_pct": self._last_cpu_pct,
-                "proc_threads": ps["proc_threads"],
                 "proc_uptime_s": uptime_s,
                 "sys_ram_used_gb": ps["sys_ram_used_gb"],
                 "sys_ram_total_gb": ps["sys_ram_total_gb"],
@@ -2854,10 +2874,85 @@ class MpvController(QObject):
         if not self.stats_visible:
             return
         try:
+            self._sample_gpu_time()
             snap = self.get_stats_snapshot()
             self.stats_updated.emit(snap)
         except Exception:
             pass
+
+    # --- Keep playback smooth ---
+
+    def _load_key(self) -> tuple:
+        v = self.config.video
+        return (self._video_width, self._video_height, round(self._source_fps), v.upscale_preset, v.noise_reduction, v.interpolation)
+
+    def load_level(self) -> int:
+        """0 = the picture is drawn as chosen, 1 = lighter upscaler, 2 = no upscaler, to avoid dropped frames."""
+        if self._is_audio_only or self._video_width <= 0:
+            return 0
+        return playback_load_level(
+            self.config,
+            (self._video_width, self._video_height),
+            self._cached_display_resolution,
+            self._source_fps,
+            bool(self._is_integrated_gpu),
+            self._driver_scale > 0.0,
+            self._load_levels.get(self._load_key(), 0),
+        )
+
+    def _watch_load(self) -> None:
+        """Once a second: when the graphics card keeps missing frames, draw this kind of video more simply."""
+        v = self.config.video
+        if (
+            self._is_shutdown
+            or self._is_paused
+            or self._is_audio_only
+            or self._current_item is None
+            or self._video_width <= 0
+            or self._fs_transitioning
+            or not v.keep_smooth
+            or v.profile == "bit_perfect"
+            or v.upscale_preset == "custom"
+        ):
+            self._load_last_drops = None
+            self._load_recent.clear()
+            return
+        drops = int(self.get_prop("frame-drop-count", 0) or 0)
+        last, self._load_last_drops = self._load_last_drops, drops
+        if last is None or time.monotonic() < self._load_quiet_until:
+            self._load_recent.clear()
+            return
+        self._load_recent.append(max(0, drops - last))
+        if not self._load_recent[-1]:
+            return
+        self._sample_gpu_time()
+        fps = float(self.get_prop("display-fps", 0.0) or 0.0) if v.interpolation else self._source_fps
+        level = self.load_level()
+        bad_seconds = sum(n > 0 for n in self._load_recent)
+        if bad_seconds < 3 or sum(self._load_recent) < 8 or fps < 1.0 or level >= 2 or self._gpu_frame_ms < 600.0 / fps:
+            return  # short hiccup, or something other than the graphics card is slow
+        self._load_levels[self._load_key()] = level + 1
+        self._load_recent.clear()
+        self._load_quiet_until = time.monotonic() + 3.0
+        self.apply_config(self.config)
+        self.show_osd("Using a lighter upscaler to keep this video smooth")
+        self.driver_upscale_changed.emit()
+
+    def _sample_gpu_time(self) -> None:
+        """Measure the graphics time per frame off the UI thread: mpv answers only between two frames."""
+        t = self._gpu_time_thread
+        if (t is not None and t.is_alive()) or self._is_shutdown or self._is_audio_only or self._current_item is None:
+            return
+        self._gpu_time_thread = threading.Thread(target=self._read_gpu_time, name="rvl-gpu-time", daemon=True)
+        self._gpu_time_thread.start()
+
+    def _read_gpu_time(self) -> None:
+        try:
+            passes = (self.get_prop("vo-passes", None) or {}).get("fresh") or []
+            recent = [list(p.get("samples") or [])[-12:] for p in passes]
+            self._gpu_frame_ms = sum(sum(s) / len(s) for s in recent if s) / 1e6
+        except Exception:
+            self._gpu_frame_ms = 0.0
 
     def get_audio_devices(self) -> list[dict[str, str]]:
         devs = self.get_prop("audio-device-list", []) or []
@@ -2881,7 +2976,7 @@ class MpvController(QObject):
             "video_params": self.get_prop("video-params", {}) or {},
             "hwdec_current": self.get_prop("hwdec-current", "none"),
             "fps": self.get_prop("estimated-vf-fps") or self.get_prop("container-fps") or 0.0,
-            "drops": self.get_prop("frame-drop-count", 0),
+            "drops": int(self.get_prop("frame-drop-count", 0) or 0) + int(self.get_prop("decoder-frame-drop-count", 0) or 0),
             "audio_codec": self.get_prop("audio-codec", ""),
             "audio_bitrate": self.get_prop("audio-bitrate", 0),
             "audio_params": self.get_prop("audio-params", {}) or {},
@@ -2901,7 +2996,10 @@ class MpvController(QObject):
             self._crop_detect_cancel = None
         self._endpoint_poll_in_flight = False
         self._stats_timer.stop()
+        self._load_timer.stop()
         self._endpoint_timer.stop()
+        if self._gpu_time_thread is not None:
+            self._gpu_time_thread.join(1.0)
         self._refresh_mgr.restore()
         self._brightness_mgr.restore()
         try:

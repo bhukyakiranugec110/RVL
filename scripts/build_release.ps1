@@ -5,7 +5,7 @@ $py = Join-Path $proj ".venv\Scripts\python.exe"
 $distRoot = Join-Path $proj "dist"
 $distApp = Join-Path $distRoot "RVL"
 $exePath = Join-Path $distApp "RVL.exe"
-$downloadsUpdater = "C:\Users\raghu\Downloads\update.exe"
+$downloadsUpdater = Join-Path $env:USERPROFILE "Downloads\update.exe"
 
 Write-Output "0. Cleaning stale .zip archives in dist\..."
 if (Test-Path $distRoot) {

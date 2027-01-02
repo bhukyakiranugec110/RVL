@@ -88,7 +88,7 @@ from rvl.engine.win32_shell import (
     set_process_windows_session_volume,
     update_windows_jump_list,
 )
-from rvl.playlist.item import PlaylistItem, normalize_local_target
+from rvl.playlist.item import PlaylistItem, is_network_folder_path, normalize_local_target, set_network_folders_allowed
 from rvl.storage.database import RvlDatabase, migrate_legacy_database
 from rvl.storage.thumbnails import SingleSpriteWorker
 from rvl.ui.audio_view import AudioOnlyView
@@ -222,6 +222,7 @@ class MainWindow(QMainWindow):
         self._pending_sprite_args: tuple[str, float] | None = None
         self.store = store
         self.config = config
+        set_network_folders_allowed(config.playlist.network_folders)
         self._spawn_new_window_cb = spawn_new_window_cb
         self.db = db or RvlDatabase(migrate_legacy_database(self.store.data_dir_for(self.config)))
 
@@ -625,6 +626,7 @@ class MainWindow(QMainWindow):
         self.fs_controller = FullscreenController(self)
         self.fs_controller.prewarm()
         self.stats_overlay = StatsOverlayWidget(self)
+        self.stats_overlay.close_requested.connect(lambda: self.mpv.toggle_stats())
         self.status_popup = StatusBadgeDetailPopup(self)
         self._status_popup_tick = 0
         self._status_popup_timer = QTimer(self)
@@ -1517,7 +1519,28 @@ class MainWindow(QMainWindow):
         if self._spawn_new_window_cb:
             self._spawn_new_window_cb([])
 
+    def _confirm_network_folders(self) -> bool:
+        """Ask once before RVL may open files from a NAS or another PC."""
+        answer = QMessageBox.question(
+            self,
+            __app_name__,
+            "This file is on another device in your network, such as a NAS or a shared PC.\n\n"
+            "Allow RVL to open network folders? Windows signs in to that device for you, so only say yes on a network you trust. "
+            "You can change this in Preferences > Playlist.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.config.playlist.network_folders = True
+        set_network_folders_allowed(True)
+        self.store.save(self.config)
+        return True
+
     def open_external_targets(self, targets: list[str], replace: bool = True) -> None:
+        if not self.config.playlist.network_folders and any(is_network_folder_path(t) for t in targets):
+            if not self._confirm_network_folders():
+                targets = [t for t in targets if not is_network_folder_path(t)]
+                if not targets:
+                    return
         if replace:
             self._home_active = False
             self._persist_current_resume()
@@ -1546,7 +1569,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 __app_name__,
-                "Network URLs and unsupported remote streams are disabled. Local files, folders, and local discs only.",
+                "RVL could not open this. It plays files, folders and discs, and does not play internet links."
+                if any("://" in t or Path(t).exists() for t in targets)
+                else "RVL could not find this file. It may have been moved, renamed or deleted, or its drive is not connected.",
             )
         self.raise_()
         self.activateWindow()
@@ -1839,6 +1864,8 @@ class MainWindow(QMainWindow):
         nxt = self.playlist.next_index(manual=True)
         if nxt is not None:
             self.play_index(nxt)
+        else:
+            self.mpv.show_osd("This is the last item in the playlist")
 
     def play_previous(self) -> None:
         if self._position > 5.0:
@@ -1847,11 +1874,16 @@ class MainWindow(QMainWindow):
         prev = self.playlist.prev_index()
         if prev is not None:
             self.play_index(prev)
+        elif self._position > 0.0:
+            self.mpv.seek_absolute(0.0)
 
     def toggle_play_pause(self) -> None:
         if self._idle and self.playlist.items:
             idx = self.playlist.current_index if 0 <= self.playlist.current_index < len(self.playlist.items) else 0
             self.play_index(idx)
+            return
+        if self._idle and self.isActiveWindow():  # Play with nothing loaded asks what to play
+            self.open_file()
             return
         self.mpv.play_pause()
 
@@ -3542,7 +3574,7 @@ class MainWindow(QMainWindow):
                     old_dlg.dispose()
                 else:
                     old_dlg.close()
-                old_dlg.deleteLater()
+                self._delete_now(old_dlg)
             except RuntimeError:
                 pass
         self._apply_runtime_appearance(reapply_qss=True)
@@ -3851,7 +3883,7 @@ class MainWindow(QMainWindow):
         if reapply_qss:
             app = QApplication.instance()
             if isinstance(app, QApplication):
-                self._drop_hidden_quick_effects()
+                self._drop_closed_effects()
                 # Restyling sends several events per widget; running them all through our Python
                 # filter only slows the switch down.
                 app.removeEventFilter(self)
@@ -3862,13 +3894,27 @@ class MainWindow(QMainWindow):
         self._apply_win11_chrome()
         self._sync_app_style(apply_qss=False)
 
-    def _drop_hidden_quick_effects(self) -> None:
-        """Free the closed Quick Effects panel (rebuilt from config when opened) so it is not restyled."""
+    @staticmethod
+    def _delete_now(widget: QWidget) -> None:
+        """deleteLater() alone runs after the restyle, which would still spend seconds on the doomed widgets."""
+        widget.deleteLater()
+        QApplication.sendPostedEvents(widget, int(QEvent.Type.DeferredDelete))
+
+    def _drop_closed_effects(self) -> None:
+        """Free the closed effects windows (rebuilt from config when opened): they hold most of RVL's widgets."""
+        if self._effects_dialog is not None and not self._effects_dialog.isVisible():
+            old, self._effects_dialog = self._effects_dialog, None
+            backing = getattr(old, "_backing_dlg", None)
+            if hasattr(old, "dispose"):
+                old.dispose()
+            if backing is not None:
+                self._delete_now(backing)
+            self._delete_now(old)
         if self._quick_effects is not None and self._quick_effects.isVisible():
             return
         for dlg in (self._quick_effects, self._quick_eq_backing):
             if dlg is not None:
-                dlg.deleteLater()
+                self._delete_now(dlg)
         self._quick_effects = None
         self._quick_eq_backing = None
 
@@ -5239,6 +5285,7 @@ class MainWindow(QMainWindow):
         accepted = dlg.exec() == PreferencesDialog.DialogCode.Accepted
         # Free the ~640 widgets now: leftovers were restyled on every theme change and froze the app.
         dlg.release()
+        QApplication.sendPostedEvents(dlg, int(QEvent.Type.DeferredDelete))
         if accepted:
             new_style = getattr(self.config.interface, "app_style", "windows")
             self._on_live_config_updated()
@@ -5261,6 +5308,7 @@ class MainWindow(QMainWindow):
             self._content_auto_was_on = True
             self._maybe_apply_smart_content_profile()
         self._content_auto_was_on = auto_on
+        set_network_folders_allowed(self.config.playlist.network_folders)
         self.mpv.apply_config(self.config)
         self._sync_ui_from_config()
         self._check_hdr_banner()
@@ -5354,7 +5402,18 @@ class MainWindow(QMainWindow):
             self.open_external_targets(paths, replace=True)
             event.acceptProposedAction()
 
+    def _keep_open_for_job(self) -> bool:
+        """Ask before closing throws away a running conversion or recording."""
+        job = self._tools_dialog.busy_text() if self._tools_dialog is not None and not self._is_closing else ""
+        if not job:
+            return False
+        answer = QMessageBox.question(self, __app_name__, f"RVL is still working on {job}. Stop it and close RVL?")
+        return answer != QMessageBox.StandardButton.Yes
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._keep_open_for_job():
+            event.ignore()
+            return
         self._is_closing = True
         self._save_resume_timer.stop()
         self._thumb_btn_timer.stop()

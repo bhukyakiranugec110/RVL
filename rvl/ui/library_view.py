@@ -215,6 +215,8 @@ class LibraryView(QWidget):
         self.btn_batch_queue.clicked.connect(lambda: self._emit_selected_batch("queue"))
         btn_add_f.clicked.connect(self._add_watched_folder)
         btn_rem_f.clicked.connect(self._remove_watched_folder)
+        self.btn_rem_f = btn_rem_f
+        self.folder_list.itemSelectionChanged.connect(self._sync_folder_buttons)
         self.btn_scan.clicked.connect(self.start_scan)
         self.btn_cancel_scan.clicked.connect(self.cancel_scan)
         self.cards_list.itemDoubleClicked.connect(self._on_card_double_clicked)
@@ -234,6 +236,15 @@ class LibraryView(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, f)
             self.folder_list.addItem(it)
         self.folder_list.setCurrentRow(0)
+        self._sync_folder_buttons()
+
+    def _sync_folder_buttons(self) -> None:
+        """Remove and Scan need a folder to work on."""
+        it = self.folder_list.currentItem()
+        self.btn_rem_f.setEnabled(it is not None and isinstance(it.data(Qt.ItemDataRole.UserRole), dict))
+        has_folders = self.folder_list.count() > 1
+        self.btn_scan.setEnabled(has_folders and self._scan_worker is None)
+        self.btn_scan.setToolTip("" if has_folders else "Add a folder first")
 
     def _add_watched_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Add Watched Library Folder")
@@ -292,7 +303,7 @@ class LibraryView(QWidget):
         self._refresh_debounce.stop()
         self._scan_worker = None
         self.scan_progress.setVisible(False)
-        self.btn_scan.setEnabled(True)
+        self._sync_folder_buttons()
         self.btn_cancel_scan.setVisible(False)
         self.refresh_cards()
         self.scan_updated.emit(0, 0)

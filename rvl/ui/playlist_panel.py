@@ -361,6 +361,7 @@ class PlaylistPanel(QWidget):
         self.tabs.clear()
         for idx, name in enumerate(self.tab_names):
             lw = _ReorderableListWidget(idx)
+            lw.itemSelectionChanged.connect(self._sync_buttons)
             lw.itemDoubleClicked.connect(self._on_double_click)
             lw.external_files_dropped.connect(self.files_dropped.emit)
             lw.order_changed.connect(self.order_changed.emit)
@@ -431,6 +432,12 @@ class PlaylistPanel(QWidget):
             if not isinstance(lw, QListWidget):
                 continue
             lw.setDragEnabled(not bool(query))
+            # Keep the selection and scroll position, so Move Up can be pressed again and again.
+            shown = getattr(lw, "shown_items", [])
+            selected = {id(shown[r]) for r in lw.selected_source_rows() if r < len(shown)}
+            scroll = lw.verticalScrollBar().value()
+            lw.shown_items = list(pm.items)
+            lw.blockSignals(True)
             lw.clear()
             for idx, item in enumerate(pm.items):
                 if tab_idx == self.active_tab_idx and query and query not in item.title.lower() and query not in item.path.lower():
@@ -445,11 +452,27 @@ class PlaylistPanel(QWidget):
                     f.setBold(True)
                     lw_item.setFont(f)
                 lw.addItem(lw_item)
+                if id(item) in selected:
+                    lw_item.setSelected(True)
+            lw.blockSignals(False)
+            lw.verticalScrollBar().setValue(scroll)
+        self._sync_buttons()
         total_dur = self.manager.total_duration_sec()
         if total_dur > 0:
             self.count_lbl.setText(f"{len(self.manager.items)} items • {format_timestamp(total_dur)}")
         else:
             self.count_lbl.setText(f"{len(self.manager.items)} items")
+
+    def _sync_buttons(self) -> None:
+        """Buttons that act on selected items wait for a selection."""
+        if not hasattr(self, "btn_play_next"):
+            return
+        lw = self.tabs.currentWidget()
+        chosen = isinstance(lw, _ReorderableListWidget) and bool(lw.selectedItems())
+        for b in (self.btn_remove, self.btn_move_top, self.btn_move_up, self.btn_move_down, self.btn_move_bot, self.btn_play_next):
+            b.setEnabled(chosen)
+        self.btn_clear.setEnabled(bool(self.manager.items))
+        self.btn_save_m3u.setEnabled(bool(self.manager.items))
 
     def _on_reorder_btn(self, action: str) -> None:
         lw = self.tabs.currentWidget()

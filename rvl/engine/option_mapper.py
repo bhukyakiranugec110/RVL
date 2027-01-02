@@ -673,6 +673,43 @@ def should_bypass_upscaling_shaders(
     return sw > 0 and sh > 0 and dw > 0 and dh > 0 and sw >= dw and sh >= dh
 
 
+# Most source megapixels per second each preset can draw on built-in graphics (measured on Intel Iris Xe).
+_IGPU_PRESET_LIMITS = {"ultra": 6.0, "anime": 5.0, "anime_b": 5.0, "high": 17.0}
+_IGPU_LIGHT_LIMIT = 60.0  # FSR
+_IGPU_CHROMA_LIMIT = 30.0  # KrigBilateral with no upscaling needed
+
+
+def playback_load_level(
+    cfg: AppConfig,
+    source_size: tuple[int, int],
+    display_size: tuple[int, int],
+    source_fps: float,
+    is_integrated_gpu: bool,
+    driver_upscaled: bool = False,
+    measured: int = 0,
+) -> int:
+    """How far to lighten the picture work so frames arrive in time: 0 as chosen, 1 light upscaler, 2 none.
+
+    *measured* is what frame drops on this PC already showed. Built-in graphics also get a prediction,
+    so a video does not have to stutter first. A custom shader chain is the user's own and stays.
+    """
+    v = cfg.video
+    if v.profile == "bit_perfect" or not v.keep_smooth or v.upscale_preset == "custom":
+        return 0
+    level = max(0, min(2, int(measured)))
+    w, h = int(source_size[0] or 0), int(source_size[1] or 0)
+    if not is_integrated_gpu or w <= 0 or h <= 0 or v.upscale_preset == "off" or is_4k_uhd_source(source_size):
+        return level
+    rate = w * h * (float(source_fps) if source_fps > 1.0 else 30.0) / 1e6
+    upscaling = not (driver_upscaled or should_bypass_upscaling_shaders(source_size, display_size))
+    if not upscaling:
+        heavy = "KrigBilateral.glsl" in PRESET_SHADER_MAP.get(v.upscale_preset, []) and rate > _IGPU_CHROMA_LIMIT
+        return max(level, 1 if heavy else 0)
+    if rate > _IGPU_LIGHT_LIMIT:
+        return 2
+    return max(level, 1 if rate > _IGPU_PRESET_LIMITS.get(v.upscale_preset, _IGPU_LIGHT_LIMIT) else 0)
+
+
 def resolve_shader_paths(
     cfg: AppConfig,
     shaders_dir: Path | None,
@@ -683,6 +720,7 @@ def resolve_shader_paths(
     is_integrated_gpu: bool = False,
     display_caps: Any = None,
     driver_upscaled: bool = False,
+    load_level: int = 0,
 ) -> list[str]:
     """Return ordered list of existing GLSL shader paths including GPU NR, Sharpen, Color, & HDR Boost hooks."""
     if cfg.video.profile == "bit_perfect":
@@ -704,6 +742,7 @@ def resolve_shader_paths(
     # 1. GPU Noise Reduction (nlmeans shader runs first on LUMA before scaling; bypassed on 4K iGPU)
     if (
         not uhd_igpu_fast
+        and load_level < 2
         and cfg.video.noise_reduction != "off"
         and cfg.video.noise_reduction_mode == "gpu_shader"
         and shaders_dir is not None
@@ -715,6 +754,8 @@ def resolve_shader_paths(
     # 2. Upscaling preset / custom chain (auto-bypass upscalers when src >= disp, & preset heavy shaders on 4K iGPU)
     preset = cfg.video.upscale_preset
     names = list(cfg.video.custom_shaders) if preset == "custom" else PRESET_SHADER_MAP.get(preset, [])
+    if load_level > 0:
+        names = ["FSR.glsl"] if load_level == 1 and names else []
     if (not uhd_igpu_fast) or preset == "custom":
         for item in names:
             item_name = Path(item).name
@@ -1460,6 +1501,7 @@ def build_mpv_options(
     driver_vendor: str = "",
     rtx_hdr_ok: bool = False,
     hdr_source: tuple[bool, float] = (False, 1000.0),
+    measured_load_level: int = 0,
 ) -> dict[str, Any]:
     """Map AppConfig into a dictionary of verified live libmpv options.
 
@@ -1639,6 +1681,17 @@ def build_mpv_options(
             eff_db_thr = min(eff_db_thr, 18.0)
             eff_db_grain = min(eff_db_grain, 4.0)
 
+    load_level = 0 if is_audio_only else playback_load_level(
+        cfg, source_size, display_size, source_fps, is_integrated_gpu, driver_scale > 0.0, measured_load_level
+    )
+    if load_level >= 1:
+        eff_cscale = "bilinear"
+    if load_level >= 2:
+        eff_scale = v.scale if v.scale in ("bilinear", "bicubic", "bicubic_fast", "spline36") else "spline36"
+        eff_dscale = v.dscale if v.dscale in ("bilinear", "bicubic", "bicubic_fast", "mitchell", "spline36") else "mitchell"
+        eff_dither = "no" if eff_dither == "no" else "fruit"
+        eff_deband = False
+
     disp_hz = float(getattr(display_caps, "refresh_hz", 60.0) or 60.0) if display_caps is not None else 60.0
     src_fps = float(source_fps or 0.0)
     # Non-integer cadence (e.g. 24p on 60 Hz = 2.5x, 165 Hz = 6.875x, 180 Hz = 7.5x) produces pull-down judder;
@@ -1665,6 +1718,7 @@ def build_mpv_options(
         is_integrated_gpu=is_integrated_gpu,
         display_caps=display_caps,
         driver_upscaled=driver_scale > 0.0,
+        load_level=load_level,
     )
     has_rvl_sharpen = any(Path(s_path).name == "rvl_sharpen.glsl" for s_path in resolved_shaders)
     icc_file = v.icc_profile_path if (not is_bp and v.icc_profile_path and Path(v.icc_profile_path).is_file()) else ""

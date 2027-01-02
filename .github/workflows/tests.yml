@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Install pinned packages
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+      - uses: actions/cache@v6
+        with:
+          path: bin
+          key: bin-${{ hashFiles('scripts/fetch_binaries.ps1') }}
+      - name: Fetch libmpv and FFmpeg
+        shell: powershell
+        run: .\scripts\fetch_binaries.ps1
+      - name: Run tests
+        run: .venv\Scripts\python.exe -m pytest -q

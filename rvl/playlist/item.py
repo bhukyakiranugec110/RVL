@@ -40,6 +40,20 @@ BLOCKED_SCHEMES: frozenset[str] = frozenset({
 })
 
 
+_SHARE_RE = re.compile(r"^[\\/]{2}[^\\/?.:][^\\/:]*[\\/][^\\/]")
+_network_folders_allowed = False
+
+
+def set_network_folders_allowed(allowed: bool) -> None:
+    """Let files on a NAS or another PC (\\\\server\\share) open. Off unless the user turns it on."""
+    global _network_folders_allowed
+    _network_folders_allowed = bool(allowed)
+
+
+def is_network_folder_path(raw: str) -> bool:
+    return bool(_SHARE_RE.match(str(raw).strip().strip('"')))
+
+
 def normalize_local_target(raw: str) -> str | None:
     """Validate that *raw* is strictly a local file/folder or disc URI.
 
@@ -64,7 +78,10 @@ def normalize_local_target(raw: str) -> str | None:
     if _DRIVE_PATH_RE.match(text):
         return os.path.normpath(text)
 
-    # Reject UNC paths or protocol-relative URLs (//host/...)
+    if _network_folders_allowed and is_network_folder_path(text):
+        return os.path.normpath(text)
+
+    # Reject UNC paths or protocol-relative URLs (//host/...): opening one sends Windows sign-in data to that host
     if text.startswith("\\\\") or text.startswith("//"):
         return None
 

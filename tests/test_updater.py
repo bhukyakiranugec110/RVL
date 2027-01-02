@@ -46,7 +46,7 @@ class _FakeResponse:
 
 
 def test_version_comparison_and_parsing() -> None:
-    assert __version__ == "0.9.0"
+    assert __version__ == "0.10.0"
     assert parse_version_tuple("v0.6.12") == (0, 6, 12)
     assert parse_version_tuple("0.6.12-beta.1") == (0, 6, 12)
     assert is_newer_version("v0.6.12", "0.6.7") is True

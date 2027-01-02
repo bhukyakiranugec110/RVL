@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import numpy as np
 from PIL import Image
 
@@ -45,10 +49,51 @@ from rvl.engine.ffmpeg_tools import (
     build_trim_command,
     compute_psnr_ssim,
     detect_available_hw_encoders,
+    explain_ffmpeg_error,
     list_dshow_devices,
 )
 from rvl.engine.mpv_controller import MpvController
+from rvl.playlist.item import AUDIO_EXTENSIONS
 from rvl.storage.thumbnails import probe_media_file
+
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+_CODEC_NAMES = {"h264": "H.264", "hevc": "H.265", "av1": "AV1"}
+_HW_NAMES = {"nvenc": "NVIDIA", "qsv": "Intel", "amf": "AMD"}
+
+
+def audio_tracks_of(path: str) -> list[str]:
+    """One label per sound track inside *path*, in file order."""
+    try:
+        import av
+
+        with av.open(path) as container:
+            out = []
+            for i, st in enumerate(container.streams.audio):
+                meta = {k.lower(): v for k, v in (st.metadata or {}).items()}
+                parts = [str(st.codec_context.name or "").upper(), f"{st.codec_context.channels} ch", meta.get("language", ""), meta.get("title", "")]
+                out.append(f"Track {i + 1}: " + " · ".join(p for p in parts if p and p != "und"))
+            return out
+    except Exception:
+        return []
+
+
+def find_window_title(text: str) -> str:
+    """The full title of a visible window containing *text*. FFmpeg only accepts the exact title."""
+    want, found = text.strip().lower(), []
+    u = ctypes.windll.user32
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _):
+        if u.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(512)
+            u.GetWindowTextW(hwnd, buf, 512)
+            if want and want in buf.value.lower():
+                found.append(buf.value)
+        return True
+
+    u.EnumWindows(proto(visit), 0)
+    exact = [t for t in found if t.lower() == want]
+    return (exact or found or [""])[0]
 
 
 class _CompareCanvas(QLabel):
@@ -149,6 +194,8 @@ class MediaToolsDialog(QDialog):
 
     job_completed = Signal(str, str)  # tool_title, output_path
     play_capture_requested = Signal(str)  # av://dshow:...
+    _hardware_ready = Signal(dict)
+    _devices_ready = Signal(list, list)
 
     def __init__(
         self,
@@ -165,8 +212,23 @@ class MediaToolsDialog(QDialog):
         self._convert_queue: list[tuple[ConvertSpec, float]] = []
         self._rec_proc: subprocess.Popen | None = None
         self._pinned_frame_path = str(Path(tempfile.gettempdir()) / "rvl_pinned_frame.png")
+        self._captured_frame_path = str(Path(tempfile.gettempdir()) / "rvl_cur_frame.png")
+        for old in (self._pinned_frame_path, self._captured_frame_path):  # pictures from an earlier session
+            try:
+                Path(old).unlink(missing_ok=True)
+            except OSError:
+                pass
+        # These two may point at the user's own pictures, so RVL never writes to them.
         self._cmp_a_path = self._pinned_frame_path
-        self._cmp_b_path = str(Path(tempfile.gettempdir()) / "rvl_cur_frame.png")
+        self._cmp_b_path = self._captured_frame_path
+        self._convert_total = 0
+        self._convert_failed: list[str] = []
+        self._rec_started = 0.0
+        self._rec_timer = QTimer(self)
+        self._rec_timer.setInterval(500)
+        self._rec_timer.timeout.connect(self._watch_recording)
+        self._hardware_ready.connect(self._show_hardware)
+        self._devices_ready.connect(self._show_devices)
 
         self.setWindowTitle("RVL Media Tools")
         self.resize(840, 620)
@@ -180,20 +242,57 @@ class MediaToolsDialog(QDialog):
         self._build_compare_tab()
         self._build_record_capture_tab()
 
+        bottom = QHBoxLayout()
+        self.lbl_status = QLabel("")
+        self.lbl_status.setWordWrap(True)
         btn_close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         btn_close.rejected.connect(self.close)
-        btn_close.accepted.connect(self.close)
-        root.addWidget(btn_close)
+        bottom.addWidget(self.lbl_status, 1)
+        bottom.addWidget(btn_close)
+        root.addLayout(bottom)
+        self.tabs.currentChanged.connect(lambda _i: self._say("") if self._active_runner is None else None)
+        # Both take a second or two, so the window opens first.
+        self._in_background(lambda: self._hardware_ready.emit(detect_available_hw_encoders()))
+        self._refresh_dshow_devices()
+
+    @staticmethod
+    def _in_background(work) -> None:
+        def run() -> None:
+            try:
+                work()
+            except RuntimeError:
+                pass  # the window was closed meanwhile
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _say(self, text: str) -> None:
+        """Answer in the window itself, so no button ever seems to do nothing."""
+        self.lbl_status.setText(text)
+
+    def busy_text(self) -> str:
+        """What would be lost by closing RVL now, or an empty string."""
+        if self._rec_proc is not None:
+            return "a screen recording"
+        return "a conversion or export" if self._active_runner is not None else ""
+
+    def dispose(self) -> None:
+        self._rec_timer.stop()
+        self._blink_timer.stop()
+        self._convert_queue.clear()
+        self._cancel_active_job()
+        self._stop_recording()
+        self.close()
 
     def select_tab(self, idx: int) -> None:
         self.tabs.setCurrentIndex(idx)
 
     def set_trim_bounds(self, mark_in: float | None, mark_out: float | None, current_path: str) -> None:
-        if current_path:
+        if current_path and current_path != self.current_path:
             self.current_path = current_path
             self.trim_src.setText(current_path)
             self.ext_src.setText(current_path)
             self._refresh_extract_streams()
+            self._reset_trim_range()
         if mark_in is not None:
             self.spn_in.setValue(mark_in)
         if mark_out is not None:
@@ -207,7 +306,7 @@ class MediaToolsDialog(QDialog):
 
         self.trim_src = QLineEdit(self.current_path)
         btn_src = QPushButton("Browse...")
-        btn_src.clicked.connect(lambda: self._browse_file(self.trim_src))
+        btn_src.clicked.connect(lambda: self._browse_file(self.trim_src) and self._reset_trim_range())
         r1 = QHBoxLayout()
         r1.addWidget(self.trim_src, 1)
         r1.addWidget(btn_src)
@@ -234,7 +333,7 @@ class MediaToolsDialog(QDialog):
         r_out.addWidget(self.spn_out, 1)
         r_out.addWidget(btn_out_now)
 
-        self.chk_trim_copy = QCheckBox("Fast Stream Copy (-c copy, keyframe accurate)")
+        self.chk_trim_copy = QCheckBox("Fast copy without quality loss (may start a moment early)")
         self.chk_trim_copy.setChecked(True)
 
         self.trim_prog = QProgressBar()
@@ -249,18 +348,45 @@ class MediaToolsDialog(QDialog):
         f.addRow("", btn_trim_go)
         self.tabs.addTab(w, "Trim / Cut")
 
+    def _reset_trim_range(self) -> None:
+        """A new file starts with its full length selected."""
+        self.spn_in.setValue(0.0)
+        self.spn_out.setValue(float(probe_media_file(self.trim_src.text().strip()).get("duration") or 0.0))
+
+    def _ready_source(self, edit: QLineEdit) -> str:
+        src = edit.text().strip().strip('"')
+        if not src:
+            self._say("Choose a source file first.")
+            return ""
+        if not Path(src).is_file():
+            self._say("RVL can't find that source file. Check the path or use Browse.")
+            return ""
+        return src
+
+    def _is_source(self, src: str, out: str) -> bool:
+        if os.path.normcase(os.path.abspath(src)) != os.path.normcase(os.path.abspath(out)):
+            return False
+        self._say("Save under a different name, so your original file stays safe.")
+        return True
+
     def _run_trim(self) -> None:
-        src = self.trim_src.text().strip()
-        if not src or not Path(src).is_file():
+        src = self._ready_source(self.trim_src)
+        if not src:
             return
         start = self.spn_in.value()
         end = self.spn_out.value()
         if end <= start:
-            QMessageBox.warning(self, "Trim", "Out time must be greater than In time.")
+            self._say("The end time must be later than the start time.")
             return
         p = Path(src)
-        out, _ = QFileDialog.getSaveFileName(self, "Save Trimmed Video", str(p.with_stem(p.stem + "_trim")))
+        name = p.with_stem(p.stem + "_trim")
+        if not self.chk_trim_copy.isChecked() and p.suffix.lower() not in AUDIO_EXTENSIONS | {".mp4", ".mkv", ".mov", ".m4v"}:
+            name = name.with_suffix(".mp4")
+        out, _ = QFileDialog.getSaveFileName(self, "Save Trimmed Clip", str(name))
         if not out:
+            return
+        out = out if Path(out).suffix else out + name.suffix
+        if self._is_source(src, out):
             return
         cmd = build_trim_command(src, out, start, end, stream_copy=self.chk_trim_copy.isChecked())
         self._start_ffmpeg_job(cmd, end - start, out, self.trim_prog, "Trim")
@@ -294,13 +420,11 @@ class MediaToolsDialog(QDialog):
         ):
             self.cmb_conv_preset.addItem(lbl, val)
 
-        avail = detect_available_hw_encoders()
-        hw_summary = ", ".join(sorted({enc for lst in avail.values() for enc in lst if "_" in enc})) or "None (CPU only)"
         self.cmb_conv_enc = QComboBox()
-        self.cmb_conv_enc.addItem(f"Auto (HW if available: {hw_summary})", "auto")
-        self.cmb_conv_enc.addItem("Software CPU (libx264/libx265/libsvtav1)", "software")
-        for hw in ("nvenc", "qsv", "amf"):
-            self.cmb_conv_enc.addItem(f"Force {hw.upper()}", hw)
+        self.cmb_conv_enc.addItem("Auto (graphics card when it can, otherwise the processor)", "auto")
+        self.cmb_conv_enc.addItem("Processor only (slower, best quality)", "software")
+        for hw, maker in _HW_NAMES.items():
+            self.cmb_conv_enc.addItem(f"{maker} graphics", hw)
 
         self.spn_crf = QSpinBox()
         self.spn_crf.setRange(0, 51)
@@ -341,11 +465,12 @@ class MediaToolsDialog(QDialog):
         layout.addWidget(self.conv_prog)
         layout.addLayout(run_row)
 
-        btn_add_cur.clicked.connect(lambda: self._enqueue_paths([self.current_path] if self.current_path else []))
+        btn_add_cur.clicked.connect(self._enqueue_current)
+        self.cmb_conv_preset.currentIndexChanged.connect(self._sync_convert_choices)
         btn_add_files.clicked.connect(self._browse_conv_files)
         btn_clr.clicked.connect(self._clear_conv_queue)
         btn_start_q.clicked.connect(self._start_convert_queue)
-        btn_cancel_q.clicked.connect(self._cancel_active_job)
+        btn_cancel_q.clicked.connect(self._cancel_convert)
         self.tabs.addTab(w, "Convert")
 
     def _browse_conv_files(self) -> None:
@@ -353,18 +478,61 @@ class MediaToolsDialog(QDialog):
         if paths:
             self._enqueue_paths(paths)
 
+    def _show_hardware(self, avail: dict[str, list[str]]) -> None:
+        self._encoders = avail
+        self._sync_convert_choices()
+
+    def _sync_convert_choices(self, *_args) -> None:
+        """Grey out what this PC or the chosen format cannot do."""
+        preset = str(self.cmb_conv_preset.currentData())
+        family = {"mp4_h264": "h264", "mp4_av1": "av1", "webm_vp9": "vp9"}.get(preset, "hevc")
+        usable = getattr(self, "_encoders", {}).get(family, [])
+        for i in range(self.cmb_conv_enc.count()):
+            hw = str(self.cmb_conv_enc.itemData(i))
+            if hw in _HW_NAMES:
+                ok = f"{family}_{hw}" in usable
+                note = "" if ok else f" (no {_CODEC_NAMES.get(family, 'VP9')} on this PC)"
+                self.cmb_conv_enc.setItemText(i, f"{_HW_NAMES[hw]} graphics{note}")
+                self.cmb_conv_enc.model().item(i).setEnabled(ok)
+                if not ok and i == self.cmb_conv_enc.currentIndex():
+                    self.cmb_conv_enc.setCurrentIndex(0)
+        webm = preset == "webm_vp9"
+        if webm:
+            self.cmb_conv_acodec.setCurrentIndex(self.cmb_conv_acodec.findData("opus"))
+        self.cmb_conv_acodec.setEnabled(not webm)
+        self.cmb_conv_acodec.setToolTip("WebM files use Opus sound" if webm else "")
+
+    def _enqueue_current(self) -> None:
+        if self.current_path:
+            self._enqueue_paths([self.current_path])
+        else:
+            self._say("Nothing is playing. Use Add Files instead.")
+
     def _enqueue_paths(self, paths: list[str]) -> None:
-        for p in paths:
-            if p and Path(p).is_file():
-                it = QListWidgetItem(p)
-                self.conv_queue_list.addItem(it)
+        have = {self.conv_queue_list.item(i).text() for i in range(self.conv_queue_list.count())}
+        new = [p for p in dict.fromkeys(paths) if p not in have and Path(p).is_file()]
+        for p in new:
+            self.conv_queue_list.addItem(QListWidgetItem(p))
+        self._say(f"{len(new)} added to the queue." if new else "Already in the queue.")
 
     def _clear_conv_queue(self) -> None:
         self.conv_queue_list.clear()
         self._convert_queue.clear()
+        self._say("Queue cleared." if self._active_runner is None else "Queue cleared. The file being converted now will still finish.")
+
+    def _cancel_convert(self) -> None:
+        if self._active_runner is None:
+            self._say("Nothing is running.")
+            return
+        self._convert_queue.clear()
+        self._cancel_active_job()
 
     def _start_convert_queue(self) -> None:
+        if self._active_runner is not None:
+            self._say("Wait for the current job to finish, or cancel it.")
+            return
         if self.conv_queue_list.count() == 0:
+            self._say("Add a file to the queue first.")
             return
         out_dir = QFileDialog.getExistingDirectory(self, "Select Output Folder for Converted Files")
         if not out_dir:
@@ -372,9 +540,17 @@ class MediaToolsDialog(QDialog):
         preset = str(self.cmb_conv_preset.currentData())
         ext = ".mkv" if preset == "mkv_h265" else (".webm" if preset == "webm_vp9" else ".mp4")
         self._convert_queue.clear()
+        self._convert_failed.clear()
+        taken: set[str] = set()
         for i in range(self.conv_queue_list.count()):
             src = self.conv_queue_list.item(i).text()
-            out = str(Path(out_dir) / f"{Path(src).stem}_converted{ext}")
+            stem, n = f"{Path(src).stem}_converted", 1
+            dest = Path(out_dir) / f"{stem}{ext}"
+            while dest.exists() or str(dest).lower() in taken:  # never replace an earlier result
+                n += 1
+                dest = Path(out_dir) / f"{stem} ({n}){ext}"
+            taken.add(str(dest).lower())
+            out = str(dest)
             spec = ConvertSpec(
                 input_path=src,
                 output_path=out,
@@ -387,12 +563,14 @@ class MediaToolsDialog(QDialog):
             )
             dur = float(probe_media_file(src).get("duration") or 1.0)
             self._convert_queue.append((spec, dur))
+        self._convert_total = len(self._convert_queue)
         self._run_next_in_convert_queue()
 
     def _run_next_in_convert_queue(self) -> None:
         if not self._convert_queue:
             return
         spec, dur = self._convert_queue.pop(0)
+        self._say(f"Converting {self._convert_total - len(self._convert_queue)} of {self._convert_total}: {Path(spec.input_path).name}")
         cmd = build_convert_command(spec)
         self._start_ffmpeg_job(
             cmd,
@@ -400,14 +578,24 @@ class MediaToolsDialog(QDialog):
             spec.output_path,
             self.conv_prog,
             "Convert",
-            on_done=lambda ok, out: self._after_convert_item(ok, out),
+            on_done=lambda ok, msg, name=Path(spec.input_path).name: self._after_convert_item(ok, msg, name),
         )
 
-    def _after_convert_item(self, ok: bool, out: str) -> None:
-        if ok and self._convert_queue:
+    def _after_convert_item(self, ok: bool, msg: str, name: str) -> None:
+        if not ok and msg != "Cancelled":
+            self._convert_failed.append(f"{name}: {msg}")
+        if self._convert_queue:  # one bad file must not stop the rest
             self._run_next_in_convert_queue()
-        elif ok and self.chk_open_dir.isChecked() and Path(out).exists():
-            subprocess.Popen(["explorer", "/select,", str(Path(out))])
+            return
+        if msg == "Cancelled":
+            self._say("Conversion cancelled.")
+            return
+        done = self._convert_total - len(self._convert_failed)
+        self._say(f"{done} of {self._convert_total} converted.")
+        if ok and self.chk_open_dir.isChecked() and Path(msg).exists():
+            subprocess.Popen(["explorer", "/select,", str(Path(msg))])
+        if self._convert_failed:
+            QMessageBox.warning(self, "Convert", "Could not convert:\n\n" + "\n\n".join(self._convert_failed[:5]))
 
     # ---------------- EXTRACT AUDIO ----------------
 
@@ -416,6 +604,7 @@ class MediaToolsDialog(QDialog):
         f = QFormLayout(w)
 
         self.ext_src = QLineEdit(self.current_path)
+        self.ext_src.editingFinished.connect(self._refresh_extract_streams)
         btn_b = QPushButton("Browse...")
         btn_b.clicked.connect(lambda: (self._browse_file(self.ext_src), self._refresh_extract_streams()))
         r1 = QHBoxLayout()
@@ -448,25 +637,30 @@ class MediaToolsDialog(QDialog):
 
     def _refresh_extract_streams(self) -> None:
         self.cmb_ext_track.clear()
-        tracks = [t for t in (self.mpv_ctrl.get_prop("track-list", []) or []) if t.get("type") == "audio"]
-        if tracks:
-            for idx, t in enumerate(tracks):
-                self.cmb_ext_track.addItem(
-                    f"Track #{t.get('id')} ({t.get('codec', '-')}) [{t.get('lang', '-')}] {t.get('title', '')}",
-                    idx,
-                )
-        else:
-            self.cmb_ext_track.addItem("First Audio Stream (0:a:0)", 0)
+        src = self.ext_src.text().strip()
+        tracks = audio_tracks_of(src) if src and Path(src).is_file() else []
+        for idx, label in enumerate(tracks):
+            self.cmb_ext_track.addItem(label, idx)
+        if not tracks:
+            self.cmb_ext_track.addItem("No sound tracks found" if src else "Choose a source file first", None)
 
     def _run_extract(self) -> None:
-        src = self.ext_src.text().strip()
-        if not src or not Path(src).is_file():
+        src = self._ready_source(self.ext_src)
+        if not src:
+            return
+        if self.cmb_ext_track.currentData() is None:
+            self._refresh_extract_streams()
+        if self.cmb_ext_track.currentData() is None:
+            self._say("This file has no sound to extract.")
             return
         fmt = str(self.cmb_ext_fmt.currentData())
         ext_map = {"flac": ".flac", "wav": ".wav", "mp3": ".mp3", "aac": ".m4a", "opus": ".opus", "copy": ".mka"}
         default_out = str(Path(src).with_suffix(ext_map.get(fmt, ".flac")))
         out, _ = QFileDialog.getSaveFileName(self, "Save Extracted Audio", default_out)
         if not out:
+            return
+        out = out if Path(out).suffix else out + ext_map.get(fmt, ".flac")
+        if self._is_source(src, out):
             return
         idx = int(self.cmb_ext_track.currentData() or 0)
         dur = float(probe_media_file(src).get("duration") or 1.0)
@@ -536,51 +730,63 @@ class MediaToolsDialog(QDialog):
     def _pin_current_frame(self) -> None:
         if self.mpv_ctrl.capture_frame_to_file(self._pinned_frame_path):
             self._cmp_a_path = self._pinned_frame_path
-            self.cmp_canvas.set_images(self._cmp_a_path, self._cmp_b_path)
+            self._show_compare("Frame A is ready. Now load or capture B.")
+        else:
+            self._say("Play or pause a video first, then pin its frame.")
 
     def _capture_cur_b(self) -> None:
-        if self.mpv_ctrl.capture_frame_to_file(self._cmp_b_path):
-            self.cmp_canvas.set_images(self._cmp_a_path, self._cmp_b_path)
+        if self.mpv_ctrl.capture_frame_to_file(self._captured_frame_path):
+            self._cmp_b_path = self._captured_frame_path
+            self._show_compare("Frame B is ready. Now load or pin A.")
+        else:
+            self._say("Play or pause a video first, then capture its frame.")
+
+    def _show_compare(self, missing: str) -> None:
+        self.cmp_canvas.set_images(self._cmp_a_path, self._cmp_b_path)
+        both = Path(self._cmp_a_path).is_file() and Path(self._cmp_b_path).is_file()
+        self._say("Showing A and B." if both else missing)
 
     def _load_cmp_source(self, side: str) -> None:
         p, _ = QFileDialog.getOpenFileName(self, f"Select Image or Video ({side.upper()})")
         if not p:
             return
-        if side == "a":
-            self._cmp_src_video_a = p
-            if Path(p).suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".webp"):
-                self._cmp_a_path = p
-            else:
-                self._extract_frame_at(p, self.spn_cmp_time.value(), self._pinned_frame_path)
-                self._cmp_a_path = self._pinned_frame_path
-        else:
-            self._cmp_src_video_b = p
-            if Path(p).suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".webp"):
-                self._cmp_b_path = p
-            else:
-                self._extract_frame_at(p, self.spn_cmp_time.value(), self._cmp_b_path)
-        self.cmp_canvas.set_images(self._cmp_a_path, self._cmp_b_path)
+        is_image = Path(p).suffix.lower() in _IMAGE_SUFFIXES
+        own = self._pinned_frame_path if side == "a" else self._captured_frame_path
+        setattr(self, f"_cmp_src_video_{side}", "" if is_image else p)
+        if not is_image and not self._extract_frame_at(p, self.spn_cmp_time.value(), own):
+            self._say("RVL could not read a picture from that file at this time. Try another timestamp.")
+            return
+        setattr(self, f"_cmp_{side}_path", p if is_image else own)
+        self._show_compare(f"{side.upper()} is ready. Now load the other one.")
 
     def _grab_synced_frames(self) -> None:
         va = getattr(self, "_cmp_src_video_a", "")
         vb = getattr(self, "_cmp_src_video_b", "")
         t = self.spn_cmp_time.value()
-        if va and Path(va).is_file():
-            self._extract_frame_at(va, t, self._pinned_frame_path)
-            self._cmp_a_path = self._pinned_frame_path
-        if vb and Path(vb).is_file():
-            self._extract_frame_at(vb, t, self._cmp_b_path)
-        self.cmp_canvas.set_images(self._cmp_a_path, self._cmp_b_path)
+        if not (va and vb and Path(va).is_file() and Path(vb).is_file()):
+            self._say("Load a video as A and another as B first.")
+            return
+        if not (self._extract_frame_at(va, t, self._pinned_frame_path) and self._extract_frame_at(vb, t, self._captured_frame_path)):
+            self._say("One of the videos has no picture at this time. Try an earlier timestamp.")
+            return
+        self._cmp_a_path, self._cmp_b_path = self._pinned_frame_path, self._captured_frame_path
+        self._show_compare("")
 
     @staticmethod
-    def _extract_frame_at(video_path: str, ts: float, out_png: str) -> None:
+    def _extract_frame_at(video_path: str, ts: float, out_png: str) -> bool:
         ffmpeg = find_ffmpeg_executable("ffmpeg.exe")
-        subprocess.run(
-            [ffmpeg, "-y", "-ss", f"{ts:.3f}", "-i", video_path, "-frames:v", "1", out_png],
-            capture_output=True,
-            timeout=10,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        try:
+            Path(out_png).unlink(missing_ok=True)
+            subprocess.run(
+                [ffmpeg, "-y", "-ss", f"{ts:.3f}", "-i", video_path, "-frames:v", "1", out_png],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return Path(out_png).is_file()
 
     def _on_cmp_mode_changed(self) -> None:
         mode = str(self.cmb_cmp_mode.currentData())
@@ -592,6 +798,7 @@ class MediaToolsDialog(QDialog):
 
     def _run_psnr_ssim(self) -> None:
         if not (Path(self._cmp_a_path).is_file() and Path(self._cmp_b_path).is_file()):
+            self._say("Load both A and B first.")
             return
         res = compute_psnr_ssim(self._cmp_a_path, self._cmp_b_path)
         self.lbl_metrics.setText(f"PSNR: {res['psnr']} dB | SSIM: {res['ssim']}")
@@ -610,7 +817,7 @@ class MediaToolsDialog(QDialog):
         self.cmb_rec_mode.addItem("Specific Window Title", ("window", "gdigrab"))
         self.cmb_rec_mode.addItem("Screen Region (X, Y, W, H)", ("region", "gdigrab"))
         self.edit_rec_win = QLineEdit()
-        self.edit_rec_win.setPlaceholderText("Window title substring (for Window mode)")
+        self.edit_rec_win.setPlaceholderText("Part of the window's title (for Window mode)")
         self.edit_rec_reg = QLineEdit("0,0,1280,720")
         self.spn_rec_fps = QSpinBox()
         self.spn_rec_fps.setRange(10, 120)
@@ -619,7 +826,10 @@ class MediaToolsDialog(QDialog):
         self.cmb_rec_audio.addItem("No Audio", "")
 
         btn_rec_start = QPushButton("Start Recording...")
+        self.btn_rec_start = btn_rec_start
         btn_rec_stop = QPushButton("Stop Recording")
+        btn_rec_stop.setEnabled(False)
+        self.btn_rec_stop = btn_rec_stop
         rec_btns = QHBoxLayout()
         rec_btns.addWidget(btn_rec_start)
         rec_btns.addWidget(btn_rec_stop)
@@ -650,12 +860,22 @@ class MediaToolsDialog(QDialog):
         btn_play_dev.clicked.connect(self._play_selected_dshow)
         btn_rec_start.clicked.connect(self._start_recording)
         btn_rec_stop.clicked.connect(self._stop_recording)
-        self._refresh_dshow_devices()
+        self.cmb_rec_mode.currentIndexChanged.connect(self._sync_rec_fields)
+        self._sync_rec_fields()
         self.tabs.addTab(w, "Record / Capture")
 
+    def _sync_rec_fields(self, *_args) -> None:
+        mode = self.cmb_rec_mode.currentData()[0]
+        self.edit_rec_win.setEnabled(mode == "window")
+        self.edit_rec_reg.setEnabled(mode == "region")
+
     def _refresh_dshow_devices(self) -> None:
-        v_devs, a_devs = list_dshow_devices()
+        self._in_background(lambda: self._devices_ready.emit(*list_dshow_devices()))
+
+    def _show_devices(self, v_devs: list[str], a_devs: list[str]) -> None:
         self.cmb_dshow_vid.clear()
+        if not v_devs:
+            self.cmb_dshow_vid.addItem("No cameras or capture cards found", "")
         for vd in v_devs:
             self.cmb_dshow_vid.addItem(vd, vd)
         cur_a = self.cmb_rec_audio.currentData()
@@ -671,29 +891,38 @@ class MediaToolsDialog(QDialog):
     def _play_selected_dshow(self) -> None:
         dev = self.cmb_dshow_vid.currentData()
         if not dev:
+            self._say("No camera or capture card is connected. Plug one in and press Refresh Devices.")
             return
         self.play_capture_requested.emit(f"av://dshow:video={dev}")
 
     def _start_recording(self) -> None:
-        if self._rec_proc is not None and self._rec_proc.poll() is None:
+        if self._rec_proc is not None:
             return
+        # Check the settings first: recording the whole screen by mistake could capture something private.
+        mode, backend = self.cmb_rec_mode.currentData()
+        region, title = None, ""
+        if mode == "region":
+            try:
+                x, y, w, h = (int(n.strip()) for n in self.edit_rec_reg.text().split(","))
+                region = (x, y, w, h)
+            except ValueError:
+                pass
+            if region is None or region[2] < 16 or region[3] < 16:
+                self._say("Enter the region as four numbers: x, y, width, height. For example 0,0,1280,720.")
+                return
+        elif mode == "window":
+            title = find_window_title(self.edit_rec_win.text())
+            if not title:
+                self._say("No open window has that text in its title.")
+                return
         out, _ = QFileDialog.getSaveFileName(self, "Save Screen Recording", "recording.mp4", "MP4 (*.mp4);;MKV (*.mkv)")
         if not out:
             return
-        mode, backend = self.cmb_rec_mode.currentData()
-        region = None
-        if mode == "region":
-            try:
-                parts = [int(x.strip()) for x in self.edit_rec_reg.text().split(",")]
-                if len(parts) == 4:
-                    region = (parts[0], parts[1], parts[2], parts[3])
-            except ValueError:
-                pass
         cmd = build_screen_record_command(
             output_path=out,
             mode=mode,
             backend=backend,
-            window_title=self.edit_rec_win.text().strip(),
+            window_title=title,
             region=region,
             fps=int(self.spn_rec_fps.value()),
             audio_device=str(self.cmb_rec_audio.currentData() or ""),
@@ -703,9 +932,34 @@ class MediaToolsDialog(QDialog):
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        self._rec_started = time.monotonic()
+        self.btn_rec_start.setEnabled(False)
+        self.btn_rec_stop.setEnabled(True)
+        self._rec_timer.start()
+        self._watch_recording()
+
+    def _watch_recording(self) -> None:
+        """Show that it is recording, and say so if it stops by itself."""
+        proc = self._rec_proc
+        if proc is None:
+            self._rec_timer.stop()
+            return
+        if proc.poll() is None:
+            secs = int(time.monotonic() - self._rec_started)
+            self._say(f"Recording {secs // 60}:{secs % 60:02d}. Press Stop Recording to finish.")
+            return
+        why = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+        self._end_recording()
+        self._say("Recording stopped: " + explain_ffmpeg_error(why).splitlines()[0])
+
+    def _end_recording(self) -> None:
+        self._rec_proc = None
+        self._rec_timer.stop()
+        self.btn_rec_start.setEnabled(True)
+        self.btn_rec_stop.setEnabled(False)
 
     def _stop_recording(self) -> None:
         if self._rec_proc is None:
@@ -717,18 +971,22 @@ class MediaToolsDialog(QDialog):
             self._rec_proc.wait(timeout=5)
         except Exception:
             self._rec_proc.terminate()
-        self._rec_proc = None
+        self._end_recording()
         out = getattr(self, "_rec_out_path", "")
         if out and Path(out).is_file():
+            self._say(f"Saved {out}")
             self.job_completed.emit("Screen Recording", out)
+        else:
+            self._say("The recording could not be saved.")
 
     # ---------------- SHARED RUNNER ----------------
 
     @staticmethod
-    def _browse_file(edit: QLineEdit) -> None:
-        p, _ = QFileDialog.getOpenFileName(None, "Select Media File")
+    def _browse_file(edit: QLineEdit) -> bool:
+        p, _ = QFileDialog.getOpenFileName(edit.window(), "Select Media File", str(Path(edit.text()).parent) if edit.text() else "")
         if p:
-            edit.setText(p)
+            edit.setText(os.path.normpath(p))
+        return bool(p)
 
     def _start_ffmpeg_job(
         self,
@@ -740,7 +998,7 @@ class MediaToolsDialog(QDialog):
         on_done=None,
     ) -> None:
         if self._active_runner is not None:
-            QMessageBox.information(self, "Busy", "Another FFmpeg job is currently running.")
+            self._say("Wait for the current job to finish, or cancel it in the Convert tab.")
             return
         bar.setRange(0, 100)
         bar.setValue(0)
@@ -750,15 +1008,21 @@ class MediaToolsDialog(QDialog):
 
         def _done(ok: bool, msg: str) -> None:
             self._active_runner = None
+            bar.setValue(100 if ok else 0)
             if ok:
-                bar.setValue(100)
                 self.job_completed.emit(title, msg)
-            else:
-                QMessageBox.warning(self, f"{title} Failed", msg)
             if on_done:
                 on_done(ok, msg)
+            elif ok:
+                self._say(f"Saved {msg}")
+            elif msg == "Cancelled":
+                self._say("Cancelled.")
+            else:
+                QMessageBox.warning(self, title, f"This did not work:\n\n{msg}")
 
         runner.signals.finished.connect(_done)
+        if on_done is None:
+            self._say(f"{title} is running...")
         QThreadPool.globalInstance().start(runner)
 
     def _cancel_active_job(self) -> None:

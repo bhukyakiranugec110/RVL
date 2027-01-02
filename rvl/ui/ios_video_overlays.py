@@ -967,26 +967,16 @@ class IosScrimOverlay(_OwnedGlassWindow):
 
 
 class IosTopBar(_OwnedGlassWindow):
-    """Floating top glass capsules: [Back | Menu]  [Thumb + Clean Title]  [Output Device | Effects | More]."""
+    """Floating top glass capsules: [Thumb + Clean Title]  [Output Device | Effects]."""
 
-    back_clicked = Signal()
-    menu_clicked = Signal()
     output_device_clicked = Signal()
     effects_clicked = Signal()
-    more_clicked = Signal()
 
     def __init__(self, owner: QWidget | None) -> None:
         super().__init__(owner, material="bar", corner="round", apply_dwm=False)
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-
-        # Left capsule hidden in video mode (removed Back + Queue/Menu buttons per user request; Alt toggles menu capsule)
-        self.left_cap = OwnedGlassCard(material="bar", parent=self)
-        self.left_cap.setFixedHeight(44)
-        self.btn_back = _IosIconBtn("back", size=(34, 34), icon_size=16, parent=self.left_cap)
-        self.btn_menu = _IosIconBtn("menu", size=(34, 34), icon_size=16, parent=self.left_cap)
-        self.left_cap.hide()
 
         # Title capsule: miniature thumb + clean title + subtitle
         self.title_cap = OwnedGlassCard(material="bar", parent=self)
@@ -1025,8 +1015,6 @@ class IosTopBar(_OwnedGlassWindow):
         self.btn_effects.setMinimumWidth(40)
         self.btn_effects.setFont(ui_font(12, QFont.Weight.Bold))
         self.btn_effects.setToolTip("Quick Effects (Ctrl+E)")
-        self.btn_more = _IosIconBtn("more", size=(34, 34), icon_size=16, parent=self.right_cap)
-        self.btn_more.hide()
         rl.addWidget(self.btn_output)
         rl.addWidget(self.btn_effects)
 
@@ -1038,11 +1026,8 @@ class IosTopBar(_OwnedGlassWindow):
         self._last_sub: str = ""
         self._thumb_pm: QPixmap | None = None
 
-        self.btn_back.clicked.connect(self.back_clicked.emit)
-        self.btn_menu.clicked.connect(self.menu_clicked.emit)
         self.btn_output.clicked.connect(self.output_device_clicked.emit)
         self.btn_effects.clicked.connect(self.effects_clicked.emit)
-        self.btn_more.clicked.connect(self.more_clicked.emit)
 
     def set_track_info(
         self,

@@ -75,7 +75,7 @@ It is a full music player too.
 | macOS and Linux | ❌ | ✅ | ✅ | ❌ | ❌ |
 | Free and open source | ✅ | ✅ | ✅ | ✅ | ❌ |
 
-¹ Needs a supported NVIDIA graphics card. ² VideoLAN has demonstrated offline AI subtitles, but has not put them in a stable release. ³ Online translation is built in; offline needs a community plugin. ⁴ Tested on Intel graphics. Not yet tested on an RTX card.
+¹ Needs a supported NVIDIA graphics card. ² VideoLAN has demonstrated offline AI subtitles, but has not put them in a stable release. ³ Online translation is built in; offline needs a community plugin. ⁴ Tested on Intel graphics. RTX support is experimental and not yet tested on an RTX card.
 
 Checked in January 2027 against each project's own documentation, release notes and source code, with third-party guides for a few PotPlayer entries. Players change, so if something is wrong or out of date, please [open an issue](https://github.com/bhukyakiranugec110/RVL/issues).
 
@@ -111,7 +111,8 @@ Checked in January 2027 against each project's own documentation, release notes 
 - 11 tone-mapping curves plus Auto, each with a plain-language description
 - Per-monitor display detection, with tuning presets for IPS, VA, OLED and Mini-LED panels (estimated for screens not in RVL's panel list)
 - Upscaling and sharpening with FSR, NVIDIA Image Scaling, FSRCNNX, ArtCNN and Anime4K
-- Optional graphics-card upscaling: NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, plus RTX Video HDR (the RTX features are not yet tested on an RTX card)
+- Optional graphics-card upscaling: NVIDIA RTX Video Super Resolution or Intel Video Super Resolution, plus RTX Video HDR. The RTX features are **experimental**: they are not yet tested on an RTX card
+- Keeps playback smooth on modest graphics cards: RVL switches to a lighter upscaler when the chosen one is too heavy, and tells you (can be turned off)
 - HDR grading for HDR videos, with six sliders and six presets
 - Noise reduction, debanding, color correction, `.cube` 3D LUTs and saved looks
 - SDR-to-HDR conversion when Windows HDR is on
@@ -201,11 +202,11 @@ The AI engine is included. Only the models are separate, so you download just wh
 | Accuracy with good speed | `large-v3-turbo` | 1.51 GB |
 | Translation and dual subtitles | `nllb-200-distilled-600M` | 615 MB |
 
-The [AI subtitle guide](docs/AI_PACKS.md) covers every model, manual installation and checksums. The NLLB translation model is licensed by Meta for **non-commercial use only** (CC BY-NC 4.0).
+The [AI subtitle guide](docs/AI_PACKS.md) covers every model, manual installation and checksums. The NLLB translation model is not part of RVL. It is an optional download, licensed by Meta for **non-commercial use only** (CC BY-NC 4.0).
 
 ## Privacy
 
-RVL has no telemetry and does not play network streams. It connects to the internet only when you:
+RVL has no telemetry and does not play internet streams. It can open files from a NAS or shared PC if you allow it; this is off by default. It connects to the internet only when you:
 
 - check for updates, or turn on the optional check at startup (off by default)
 - download an AI model or a display profile
@@ -233,7 +234,7 @@ All of these can be changed in **Preferences**.
 ## Known limitations
 
 - Windows only
-- No network streaming, Chromecast or DLNA
+- No internet streaming, Chromecast or DLNA. Files in a shared network folder do work once you allow them
 - Graphics-card upscaling needs an NVIDIA RTX or Intel GPU and Direct3D 11. There is no AMD driver upscaling; use the built-in FSR instead
 - While a video is paused, seeking and frame stepping use the card's normal scaling until you press play
 - No interactive DVD or Blu-ray menus
@@ -242,18 +243,19 @@ All of these can be changed in **Preferences**.
 
 ## Build from source
 
-You need Python 3.12 and [uv](https://docs.astral.sh/uv/). Place `libmpv-2.dll`, `ffmpeg.exe` and `ffprobe.exe` in `bin\`.
+You need Python 3.12 and [uv](https://docs.astral.sh/uv/). The first command downloads the exact libmpv and FFmpeg builds RVL uses into `bin\` and checks their SHA-256.
 
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch_binaries.ps1
 uv venv .venv --python 3.12
-uv pip install --python .venv\Scripts\python.exe -e ".[dev,ai]"
+uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
 .venv\Scripts\python.exe -m rvl
 ```
 
-Run the tests. `test_installer_package.py` needs a finished release build, so it is skipped here:
+Run the tests. The installer tests are skipped until you have a finished build:
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests --ignore=tests\test_installer_package.py
+.venv\Scripts\python.exe -m pytest
 ```
 
 Build `RVL-Setup.exe`, `update.exe` and `SHA256SUMS.txt` into `dist\`:

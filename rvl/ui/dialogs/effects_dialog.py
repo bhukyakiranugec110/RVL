@@ -452,7 +452,7 @@ class EffectsDialog(QDialog):
         self.edit_target_lut = QLineEdit()
         self.edit_target_lut.setPlaceholderText("Optional display calibration 3D LUT (.cube)...")
         btn_tlut = QPushButton("Browse...")
-        btn_tlut_clr = QPushButton("Clear")
+        btn_tlut_clr = self.btn_tlut_clr = QPushButton("Clear")
         btn_tlut.clicked.connect(self._browse_target_lut)
         btn_tlut_clr.clicked.connect(lambda: self._set_target_lut(""))
         tlut_row.addWidget(self.edit_target_lut, 1)
@@ -627,10 +627,10 @@ class EffectsDialog(QDialog):
         self.active_shaders_list.setMaximumHeight(96)
         chain_btns = QVBoxLayout()
         chain_btns.setSpacing(3)
-        btn_sh_add = QPushButton("Add ->")
-        btn_sh_rem = QPushButton("<- Remove")
-        btn_sh_up = QPushButton("Move Up")
-        btn_sh_dn = QPushButton("Move Down")
+        btn_sh_add = self.btn_sh_add = QPushButton("Add ->")
+        btn_sh_rem = self.btn_sh_rem = QPushButton("<- Remove")
+        btn_sh_up = self.btn_sh_up = QPushButton("Move Up")
+        btn_sh_dn = self.btn_sh_dn = QPushButton("Move Down")
         for b in (btn_sh_add, btn_sh_rem, btn_sh_up, btn_sh_dn):
             b.setStyleSheet("padding: 3px 10px;")
             chain_btns.addWidget(b)
@@ -642,6 +642,8 @@ class EffectsDialog(QDialog):
         btn_sh_rem.clicked.connect(self._shader_remove)
         btn_sh_up.clicked.connect(lambda: self._shader_move(-1))
         btn_sh_dn.clicked.connect(lambda: self._shader_move(1))
+        self.avail_shaders_list.currentRowChanged.connect(lambda _r: self._sync_button_states())
+        self.active_shaders_list.currentRowChanged.connect(lambda _r: self._sync_button_states())
 
         ug.addWidget(_labeled_cell("Noise Reduction", nr_cell), 0, 0, 1, 2)
         ug.addWidget(_labeled_cell("Shader Preset", self.cmb_shader_preset), 0, 2)
@@ -678,7 +680,7 @@ class EffectsDialog(QDialog):
         self.lbl_color_startup_default = QLabel("Startup default: (None — Remember Last)")
         self.lbl_color_startup_default.setStyleSheet("font-size: 11px; color: #94A3B8;")
         btn_color_default = QPushButton("Set Startup Default")
-        btn_del_look = QPushButton("Delete")
+        btn_del_look = self.btn_del_look = QPushButton("Delete")
         btn_imp_look = QPushButton("Import...")
         btn_exp_look = QPushButton("Export...")
         look_actions.addWidget(self.lbl_color_startup_default)
@@ -702,7 +704,7 @@ class EffectsDialog(QDialog):
         self.edit_lut = QLineEdit()
         self.edit_lut.setPlaceholderText("Select a .cube 3D LUT file...")
         btn_lut = QPushButton("Browse .cube...")
-        btn_lut_clr = QPushButton("Clear")
+        btn_lut_clr = self.btn_lut_clr = QPushButton("Clear")
         btn_lut.clicked.connect(self._browse_lut)
         btn_lut_clr.clicked.connect(lambda: self._set_lut(""))
         lut_row.addWidget(self.edit_lut, 1)
@@ -942,7 +944,7 @@ class EffectsDialog(QDialog):
         btn_autoeq.setToolTip("Import an AutoEq / Equalizer APO Parametric or GraphicEQ .txt preset")
         btn_save_eq = QPushButton("Save Profile...")
         btn_set_default = QPushButton("Set Startup Default")
-        btn_del_eq = QPushButton("Delete")
+        btn_del_eq = self.btn_del_eq = QPushButton("Delete")
         btn_imp_eq = QPushButton("Import...")
         btn_exp_eq = QPushButton("Export...")
         prof_row.addWidget(self.lbl_startup_default)
@@ -1075,6 +1077,11 @@ class EffectsDialog(QDialog):
         wide_note.setWordWrap(True)
         wide_layout.addLayout(wide_top)
         wide_layout.addWidget(wide_note)
+        self.lbl_widener_paused = QLabel("")
+        self.lbl_widener_paused.setStyleSheet("font-size: 11px; color: #FBBF24; background: transparent;")
+        self.lbl_widener_paused.setWordWrap(True)
+        self.lbl_widener_paused.hide()
+        wide_layout.addWidget(self.lbl_widener_paused)
         wide_cols = QHBoxLayout()
 
         def _make_wcol(name: str, lo: int, hi: int, val: int) -> tuple[QSlider, QLabel]:
@@ -1138,7 +1145,7 @@ class EffectsDialog(QDialog):
         self.edit_custom_sofa = QLineEdit()
         self.edit_custom_sofa.setPlaceholderText("Default: Bundled MIT KEMAR (pick custom .sofa e.g. KU100 / BRIR)...")
         btn_sofa = QPushButton("Browse...")
-        btn_sofa_clr = QPushButton("Default")
+        btn_sofa_clr = self.btn_sofa_clr = QPushButton("Default")
         btn_sofa.clicked.connect(self._browse_custom_sofa)
         btn_sofa_clr.clicked.connect(lambda: self._set_custom_sofa(""))
         sofa_row.addWidget(self.edit_custom_sofa, 1)
@@ -1364,6 +1371,9 @@ class EffectsDialog(QDialog):
         self.cmb_widener_mode.currentIndexChanged.connect(self._apply_audio_from_ui)
         self.cmb_eq_count.currentIndexChanged.connect(self._on_eq_band_count_changed)
         self.cmb_eq_preset.activated.connect(self._on_eq_preset_selected)
+        for changed in (self.config_applied, self.cmb_eq_preset.currentIndexChanged, self.cmb_looks.currentIndexChanged):
+            changed.connect(lambda *_: self._sync_button_states())
+        self.config_applied.connect(self._update_widener_note)
         btn_autoeq.clicked.connect(self._import_autoeq_txt)
         btn_save_eq.clicked.connect(self._save_custom_eq_preset)
         btn_set_default.clicked.connect(self._set_startup_default_profile)
@@ -1800,6 +1810,8 @@ class EffectsDialog(QDialog):
             self._update_sub_preview()
         finally:
             self._loading = False
+        self._sync_button_states()
+        self._update_widener_note()
 
     def _refresh_shader_lists(self) -> None:
         self.avail_shaders_list.clear()
@@ -2578,6 +2590,40 @@ class EffectsDialog(QDialog):
     def _format_rms_peak_text(val: float) -> str:
         # The compressor detects either RMS or peak level; the switch-over is at 0.50
         return f"{val:.2f} {'RMS' if val >= 0.5 else 'Peak'}"
+
+    def _sync_button_states(self) -> None:
+        """Grey out buttons that have nothing to act on, so no button ever does nothing."""
+        v, a = self.config.video, self.config.audio
+        self.btn_tlut_clr.setEnabled(bool(v.target_lut_path))
+        self.btn_lut_clr.setEnabled(bool(v.lut_path))
+        self.btn_sofa_clr.setEnabled(bool(a.hrtf_sofa_path))
+        row, count = self.active_shaders_list.currentRow(), self.active_shaders_list.count()
+        self.btn_sh_add.setEnabled(self.avail_shaders_list.currentItem() is not None)
+        self.btn_sh_rem.setEnabled(row >= 0)
+        self.btn_sh_up.setEnabled(row > 0)
+        self.btn_sh_dn.setEnabled(0 <= row < count - 1)
+        look = self.cmb_looks.currentData()
+        own_look = isinstance(look, tuple) and look[0] == "custom"
+        self.btn_del_look.setEnabled(own_look)
+        self.btn_del_look.setToolTip("" if own_look else "Pick one of your own saved looks to delete it")
+        eq = self.cmb_eq_preset.currentData()
+        name = str(eq[1]) if isinstance(eq, tuple) else ""
+        own_eq = name != "RVK" and (name in a.custom_audio_profiles or name in a.custom_eq_presets)
+        self.btn_del_eq.setEnabled(own_eq)
+        self.btn_del_eq.setToolTip("" if own_eq else "Pick one of your own saved profiles to delete it")
+
+    def _update_widener_note(self) -> None:
+        """Say why the widener is silent instead of leaving its sliders moving nothing."""
+        a = self.config.audio
+        why = ""
+        if a.stereo_mode in ("mono", "left", "right"):
+            why = "Paused: the Stereo Mode below plays one channel, so there is no width to change."
+        elif a.audio_channels in ("5.1", "7.1") and not a.downmix_to_stereo:
+            why = "Paused: sound is going to surround speakers. The widener works on stereo."
+        elif a.audio_output_mode == "hrtf_51" and int(getattr(self.mpv_ctrl, "_input_audio_channels", 0) or 0) >= 3:
+            why = "Paused for this file: headphone surround already places every channel around you, and widening would blur it."
+        self.lbl_widener_paused.setText(why)
+        self.lbl_widener_paused.setVisible(bool(why))
 
     def _sync_widener_slider_state(self) -> None:
         """BS2B only uses 'Crossfeed'; grey out the sliders that belong to Mid/Side mode."""

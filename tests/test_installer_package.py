@@ -7,13 +7,17 @@ import stat
 import subprocess
 import time
 
+import pytest
+
 from rvl.storage.database import RvlDatabase
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "dist"
 DIST_RVL_DIR = DIST_DIR / "RVL"
 DIST_UPDATE_EXE = DIST_DIR / "update.exe"
-DOWNLOADS_UPDATE_EXE = Path(r"C:\Users\raghu\Downloads\update.exe")
+DOWNLOADS_UPDATE_EXE = Path.home() / "Downloads" / "update.exe"
+
+pytestmark = pytest.mark.skipif(not DIST_UPDATE_EXE.is_file(), reason="needs a finished build: run scripts/build_release.ps1")
 
 
 def _sha256(path: Path) -> str:

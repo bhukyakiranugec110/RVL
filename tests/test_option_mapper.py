@@ -398,6 +398,7 @@ def test_fullscreen_hud_and_effects_dialog_20band_ui() -> None:
         sync_bluetooth_av_delay=lambda enable=None: (0.0, None),
         driver_upscaler_name=lambda: "",
         driver_upscale_status=lambda: "",
+        load_level=lambda: 0,
         has_rtx=lambda: False,
         is_hdr_video=lambda: False,
     )

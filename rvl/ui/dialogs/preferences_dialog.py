@@ -527,6 +527,17 @@ class PreferencesDialog(QDialog):
         self.chk_bp.setChecked(a.bit_perfect)
         self.chk_wasapi_excl = QCheckBox("WASAPI Exclusive Mode")
         self.chk_wasapi_excl.setChecked(a.wasapi_exclusive)
+        # Bit-Perfect always uses exclusive mode, so the box shows that instead of taking clicks it would ignore.
+        self._excl_before_bp = a.wasapi_exclusive and not a.bit_perfect
+
+        def _sync_excl(bp: bool) -> None:
+            if bp:
+                self._excl_before_bp = self.chk_wasapi_excl.isChecked()
+            self.chk_wasapi_excl.setChecked(bp or self._excl_before_bp)
+            self.chk_wasapi_excl.setEnabled(not bp)
+
+        self.chk_wasapi_excl.setEnabled(not a.bit_perfect)
+        self.chk_bp.toggled.connect(_sync_excl)
         self.chk_spdif = QCheckBox("HDMI Bitstream Passthrough (AC-3 / E-AC-3 / DTS / DTS-HD / TrueHD)")
         self.chk_spdif.setChecked(a.hdmi_passthrough)
         self.edit_spdif = QLineEdit(a.spdif_codecs)
@@ -727,6 +738,10 @@ class PreferencesDialog(QDialog):
         f.addRow("", self.chk_shuffle)
         f.addRow("", self.chk_auto_adv)
         f.addRow("", self.chk_recursive)
+        self.chk_network = QCheckBox("Open files from network folders (a NAS or a shared PC)")
+        self.chk_network.setToolTip("Windows signs in to that device for you, so only use this on a network you trust. Internet links stay off.")
+        self.chk_network.setChecked(pl.network_folders)
+        f.addRow("", self.chk_network)
         layout.addWidget(pl_box)
 
         priv_box = QGroupBox("Privacy & Local Data Cleanup")
@@ -891,7 +906,10 @@ class PreferencesDialog(QDialog):
 
     def _download_selected_model(self) -> None:
         mid = self._selected_model_id()
-        if not mid or mid not in MODEL_CATALOG or self._dl_worker is not None:
+        if self._dl_worker is not None:
+            self.ai_dl_lbl.setText("Wait for the current download to finish, or cancel it.")
+            return
+        if not mid or mid not in MODEL_CATALOG:
             return
         spec = MODEL_CATALOG[mid]
         ans = QMessageBox.question(
@@ -924,6 +942,8 @@ class PreferencesDialog(QDialog):
     def _cancel_model_download(self) -> None:
         if self._dl_worker is not None:
             self._dl_worker.cancel_event.set()
+        else:
+            self.ai_dl_lbl.setText("Nothing is downloading.")
 
     def _import_selected_model(self) -> None:
         mid = self._selected_model_id()
@@ -1150,6 +1170,7 @@ class PreferencesDialog(QDialog):
         pl.shuffle = self.chk_shuffle.isChecked()
         pl.auto_advance = self.chk_auto_adv.isChecked()
         pl.recursive_folder = self.chk_recursive.isChecked()
+        pl.network_folders = self.chk_network.isChecked()
 
         self.config.ai.enabled = self.chk_ai_enabled.isChecked()
         self.config.ai.whisper_model = str(self.cmb_ai_whisper.currentData())

@@ -708,8 +708,14 @@ class AISubtitleDialog(QDialog):
             out.append(SubtitleSegment(r + 1, max(0.0, start), max(start + 0.1, end), txt))
         return out
 
-    def _clean_editor_cues(self) -> None:
+    def _editor_segments(self) -> list[SubtitleSegment]:
         segs = self._collect_segments_from_table()
+        if not segs:
+            self.lbl_prog.setText("There are no cues yet. Create subtitles or open a subtitle file first.")
+        return segs
+
+    def _clean_editor_cues(self) -> None:
+        segs = self._editor_segments()
         if not segs:
             return
         cleaned, changes = upgrade_and_tidy_segments(
@@ -770,24 +776,38 @@ class AISubtitleDialog(QDialog):
         self.lbl_prog.setText(f"Loaded {len(segs)} cues from {Path(p).name}")
 
     def _apply_editor_changes(self) -> None:
-        segs = self._collect_segments_from_table()
+        segs = self._editor_segments()
         if not segs:
             return
-        target = self._last_sub_path or str(Path(self.edit_media.text().strip() or "edited").with_suffix(".edited.srt"))
-        Path(target).write_text(segments_to_srt(segs), encoding="utf-8")
+        source = self._last_sub_path or self.edit_media.text().strip()
+        if not source:
+            self.lbl_prog.setText("Play a video first, or use Export As to save these cues.")
+            return
+        # Never over the opened file: it may be the user's own, and in another subtitle format.
+        src = Path(source)
+        target = str(src if src.name.lower().endswith(".edited.srt") else src.with_name(f"{src.stem}.edited.srt"))
+        try:
+            Path(target).write_text(segments_to_srt(segs), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Apply", f"RVL could not save next to the video:\n{exc.strerror}\n\nUse Export As to save somewhere else.")
+            return
         self._last_sub_path = target
         self.subtitle_generated.emit(target, False)
-        self.lbl_prog.setText(f"Applied {len(segs)} cues to player")
+        self.lbl_prog.setText(f"Applied {len(segs)} cues and saved them as {Path(target).name}")
 
     def _export_editor_subtitles(self) -> None:
-        segs = self._collect_segments_from_table()
+        segs = self._editor_segments()
         if not segs:
             return
         out, _ = QFileDialog.getSaveFileName(self, "Export Subtitles", "subtitles.srt", "SRT (*.srt);;WebVTT (*.vtt)")
         if not out:
             return
         txt = segments_to_vtt(segs) if out.lower().endswith(".vtt") else segments_to_srt(segs)
-        Path(out).write_text(txt, encoding="utf-8")
+        try:
+            Path(out).write_text(txt, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export", f"RVL could not save there:\n{exc.strerror}")
+            return
         self.lbl_prog.setText(f"Exported: {out}")
 
     # ---------------- AUTO-SYNC ACTIONS ----------------
@@ -892,10 +912,23 @@ class AISubtitleDialog(QDialog):
         self.sub_delay_requested.emit(self._last_sync_result.offset_sec)
         self.lbl_sync_prog.setText(f"Applied live sub-delay: {self._last_sync_result.offset_ms:+d} ms")
 
+    def _media_for_saving(self) -> str:
+        media = self.edit_media.text().strip()
+        if not media:
+            QMessageBox.information(self, "Auto-Sync", "Choose the video these subtitles belong to first.")
+        return media
+
+    def _save_synced(self, segs: list[SubtitleSegment], media: str) -> Path | None:
+        try:
+            return save_synced_srt(segs, media, lang_tag="synced")
+        except OSError as exc:
+            QMessageBox.warning(self, "Auto-Sync", f"RVL could not save next to the video:\n{exc.strerror}")
+            return None
+
     def _save_and_load_synced_srt(self) -> None:
         if self._last_sync_result is None or not self._sync_segments:
             return
-        media = self.edit_media.text().strip()
+        media = self._media_for_saving()
         if not media:
             return
         shifted = shift_and_scale_segments(
@@ -911,7 +944,9 @@ class AISubtitleDialog(QDialog):
             strip_hi_tags=self.chk_strip_hi.isChecked(),
             fix_overlaps=True,
         )
-        out = save_synced_srt(upgraded, media, lang_tag="synced")
+        out = self._save_synced(upgraded, media)
+        if out is None:
+            return
         self._last_sub_path = str(out)
         self._replace_editor_rows(upgraded)
         self.sub_delay_requested.emit(0.0)
@@ -923,7 +958,7 @@ class AISubtitleDialog(QDialog):
         if not self._sync_segments:
             QMessageBox.information(self, "Auto-Sync", "Load a subtitle file or cues first.")
             return
-        media = self.edit_media.text().strip()
+        media = self._media_for_saving()
         if not media:
             return
         offset_sec = self.spn_manual_shift.value() / 1000.0
@@ -933,7 +968,9 @@ class AISubtitleDialog(QDialog):
             strip_hi_tags=self.chk_strip_hi.isChecked(),
             fix_overlaps=True,
         )
-        out = save_synced_srt(upgraded, media, lang_tag="synced")
+        out = self._save_synced(upgraded, media)
+        if out is None:
+            return
         self._replace_editor_rows(upgraded)
         self.sub_delay_requested.emit(0.0)
         self.subtitle_generated.emit(str(out), False)

@@ -46,7 +46,7 @@ def test_ffmpeg_command_builders() -> None:
         ConvertSpec("in.mkv", "out.mkv", preset="mkv_h265", resolution="source", crf=22, encoder_mode="qsv", audio_codec="copy"),
         available_encoders=fake_hw,
     )
-    assert "hevc_qsv" in conv_qsv and "-global_quality" in conv_qsv
+    assert "hevc_qsv" in conv_qsv and "-global_quality:v" in conv_qsv
 
     ext = build_extract_audio_command("in.mkv", "out.flac", audio_stream_index=1, audio_format="flac")
     assert "0:a:1" in ext and "flac" in ext

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from rvl.engine.disc_utils import detect_disc_source, find_matching_subtitles, parse_cue_sheet
-from rvl.playlist.item import is_allowed_local_target, normalize_local_target
+from rvl.playlist.item import is_allowed_local_target, normalize_local_target, set_network_folders_allowed
 from rvl.ui.dialogs.goto_dialog import parse_time_input
 
 
@@ -27,6 +27,19 @@ def test_strict_local_target_validation() -> None:
     assert normalize_local_target("file:///C:/Videos/my%20movie.mkv") == r"C:\Videos\my movie.mkv"
     assert normalize_local_target("dvd://") == "dvd://"
     assert normalize_local_target("bd://0") == "bd://0"
+
+
+def test_network_folders_open_only_when_allowed() -> None:
+    share = r"\\nas\films\movie.mkv"
+    try:
+        set_network_folders_allowed(True)
+        assert normalize_local_target(share) == share
+        assert normalize_local_target("//nas/films/movie.mkv") == share
+        for bad in ("http://example.com/v.mp4", "smb://nas/share/v.mkv", r"\\.\PhysicalDrive0", r"\\?\UNC\nas\x\y", r"\\nas"):
+            assert not is_allowed_local_target(bad), bad
+    finally:
+        set_network_folders_allowed(False)
+    assert not is_allowed_local_target(share)
 
 
 def test_disc_folder_detection(tmp_path: Path) -> None:

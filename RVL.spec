@@ -80,6 +80,20 @@ a = Analysis(
     noarchive=False,
 )
 
+# Qt parts that come along with PySide6 but that RVL never loads (about 45 MB).
+UNUSED_QT = ("opengl32sw", "qt6quick", "qt6qml", "qt6pdf", "qt6virtualkeyboard", "qpdf", "qtvirtualkeyboardplugin")
+
+
+def _needed(entry) -> bool:
+    name = entry[0].replace("\\", "/").lower()
+    if not name.startswith("pyside6/"):
+        return True
+    return "/translations/" not in name and not name.rsplit("/", 1)[-1].startswith(UNUSED_QT)
+
+
+a.binaries = [e for e in a.binaries if _needed(e)]
+a.datas = [e for e in a.datas if _needed(e)]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

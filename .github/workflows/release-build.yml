@@ -1,0 +1,46 @@
+# Builds the installer and updater from source on GitHub's own machines and signs a build record,
+# so anyone can check where a file came from:  gh attestation verify RVL-Setup.exe --repo bhukyakiranugec110/RVL
+# It does not publish a release. The files are attached to the workflow run.
+name: Release build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install pinned packages
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+      - name: Fetch libmpv and FFmpeg
+        shell: powershell
+        run: .\scripts\fetch_binaries.ps1
+      - name: Test and build
+        shell: powershell
+        run: .\scripts\build_release.ps1
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/RVL-Setup.exe
+            dist/update.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RVL
+          path: |
+            dist/RVL-Setup.exe
+            dist/update.exe
+            dist/SHA256SUMS.txt

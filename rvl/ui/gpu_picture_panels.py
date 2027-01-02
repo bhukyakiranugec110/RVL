@@ -66,9 +66,15 @@ class DriverUpscalePanel(_GpuPanel):
     def __init__(self, config: AppConfig, ctrl: MpvController, toggle: Callable[[str], QAbstractButton]) -> None:
         super().__init__(config, ctrl, toggle)
         self.sw_upscale = toggle("AI upscaling by your graphics card (NVIDIA RTX / Intel)")
-        self.sw_hdr = toggle("Use NVIDIA RTX Video HDR for \"SDR to HDR\" (needs Windows HDR on)")
-        for w in (self.sw_upscale, self.note, self.sw_hdr):
+        self.sw_hdr = toggle("Use NVIDIA RTX Video HDR for \"SDR to HDR\" (experimental, needs Windows HDR on)")
+        self.sw_smooth = toggle("Keep playback smooth on this PC")
+        self.sw_smooth.setToolTip("When the graphics card can't draw every frame in time, RVL switches to a lighter upscaler for that video")
+        self.smooth_note = QLabel("")
+        self.smooth_note.setWordWrap(True)
+        self.smooth_note.setStyleSheet(self.note.styleSheet())
+        for w in (self.sw_upscale, self.note, self.sw_hdr, self.sw_smooth, self.smooth_note):
             self._lay.addWidget(w)
+        self.sw_smooth.toggled.connect(self._apply)
         self.sw_upscale.toggled.connect(self._apply)
         self.sw_hdr.toggled.connect(self._apply)
 
@@ -76,6 +82,7 @@ class DriverUpscalePanel(_GpuPanel):
         self._loading = True
         self.sw_upscale.setChecked(self.config.video.driver_upscale)
         self.sw_hdr.setChecked(self.config.video.rtx_video_hdr)
+        self.sw_smooth.setChecked(self.config.video.keep_smooth)
         self._loading = False
         self._update_note()
 
@@ -84,12 +91,19 @@ class DriverUpscalePanel(_GpuPanel):
             return
         self.config.video.driver_upscale = self.sw_upscale.isChecked()
         self.config.video.rtx_video_hdr = self.sw_hdr.isChecked()
+        self.config.video.keep_smooth = self.sw_smooth.isChecked()
         self._emit_changed()
 
     def _update_note(self) -> None:
         self.sw_upscale.setEnabled(bool(self.ctrl.driver_upscaler_name()))
         self.sw_hdr.setVisible(self.ctrl.has_rtx() is True)
         self.note.setText(str(self.ctrl.driver_upscale_status()))
+        level = self.ctrl.load_level()
+        self.smooth_note.setText(
+            "RVL uses a lighter upscaler when your chosen one would drop frames. Your own shader chain is never changed."
+            if level == 0
+            else f"Active now: this video is drawn {'with the light FSR upscaler' if level == 1 else 'without an extra upscaler'}, because your chosen preset is too heavy for it on this PC."
+        )
 
 
 class HdrGradePanel(_GpuPanel):
