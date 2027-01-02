@@ -160,8 +160,10 @@ def test_white_wallpaper_behind_the_glass_stays_readable(pal) -> None:
 
 
 @pytest.mark.parametrize("pal", NEW, ids=lambda p: p.id)
-def test_no_old_blue_is_left(win, pal) -> None:
+def test_no_old_blue_is_left(win, pal, monkeypatch) -> None:
     app = QApplication.instance()
+    # the "W" dot shows the color Windows uses, and that is RVL's old blue on a fresh Windows
+    monkeypatch.setattr("rvl.engine.win32_display.get_windows_accent_hex", lambda default="": "#7A7A7A")
     for style in STYLES:
         win._set_app_style(style)
         win._set_color_palette(pal.id)

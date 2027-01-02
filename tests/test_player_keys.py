@@ -1,10 +1,7 @@
 """The four player keys, the picture staying in the middle, and the frosted drop-down lists."""
-import os
 from types import SimpleNamespace
 
 import pytest
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, QPoint, Qt
 from PySide6.QtGui import QImage
