@@ -266,6 +266,16 @@ def accent_ink(accent: str) -> str:
     return "#0B1220" if light > 0.66 and accent.upper() != "#38BDF8" else "#FFFFFF"
 
 
+def main_button_qss(selector: str, app_style: str = "windows", extra: str = "") -> str:
+    """Style of the one main button in a window: RVL blue, or the chosen highlight colour."""
+    bg = accent_hex(app_style) if _accent_choice else "#2563EB"
+    hover = QColor(bg).lighter(112).name()
+    return (
+        f"{selector} {{ background-color: {bg}; color: {accent_ink(bg)}; border: 1px solid rgba(255, 255, 255, 95); font-weight: 600; {extra} }}"
+        f"{selector}:hover {{ background-color: {hover}; }}"
+    )
+
+
 def glass_alpha(designed: int) -> int:
     """Opacity (0-255) for a glass surface after the user's clear/solid choice. 30 keeps the designed value."""
     if _glass_solidity <= 30:

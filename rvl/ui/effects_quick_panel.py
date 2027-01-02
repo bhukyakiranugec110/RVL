@@ -246,7 +246,7 @@ class EffectsQuickPanel(QWidget):
         apply_owned_overlay_chrome(self, self._owner, tokens=self._tokens, mode=self._tokens.dwm_dialog_mode, corner="none")
         try:
             dpr = float(self.devicePixelRatioF())
-            rad = 10.0 if self._tokens.app_style == "windows" else 22.0
+            rad = float(self._tokens.dialog_radius)  # the same corner the card paints
             apply_rounded_window_region(int(self.winId()), self.width(), self.height(), rad, dpr)
         except Exception:
             pass

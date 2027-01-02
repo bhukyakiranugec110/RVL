@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from rvl.engine.win32_display import is_windows_dark_theme
 from rvl.ui.material import SOLID_BG
+from rvl.engine.dll_loader import get_resource_path
 from rvl.ui.tokens import (
     LiquidThemePalette,
     VideoStyleTokens,
@@ -66,6 +67,7 @@ def apply_theme(
         accent2 = pal_tokens.accent_secondary
 
     ink = accent_ink(accent)
+    tick = get_resource_path("assets", "icons", "check_dark.png" if ink != "#FFFFFF" else "check_white.png").as_posix()
 
     # Each of setStyle / setPalette / setStyleSheet restyles every widget in the app, so only touch what changed.
     styles = QStyleFactory.keys()
@@ -205,7 +207,7 @@ def apply_theme(
         QSlider::add-page:vertical {{ background: {accent}; border-radius: 2px; }}
         QSlider::handle:vertical {{ background: #FFFFFF; border: 1px solid rgba(255, 255, 255, 180); width: 14px; height: 14px; margin: 0 -5px; border-radius: 7px; }}
         QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 72); background: rgba(255, 255, 255, 16); }}
-        QCheckBox::indicator:checked {{ background: {accent}; border-color: rgba(255, 255, 255, 140); }}
+        QCheckBox::indicator:checked {{ background: {accent}; border-color: rgba(255, 255, 255, 140); image: url("{tick}"); }}
         QLabel#BannerWarn {{ background-color: rgba(66, 32, 6, 138); color: #FDE68A; border: 1px solid rgba(217, 119, 6, 175); border-radius: 10px; padding: 7px 12px; }}
         QLabel#BannerInfo {{ background-color: rgba(12, 42, 77, 138); color: #BAE6FD; border: 1px solid rgba(2, 132, 199, 175); border-radius: 10px; padding: 7px 12px; }}
         """

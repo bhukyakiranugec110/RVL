@@ -23,7 +23,7 @@ from rvl.engine.default_player import (
     summarize_registered_extensions,
 )
 from rvl.engine.dll_loader import get_resource_path
-from rvl.ui.tokens import ui_font
+from rvl.ui.tokens import main_button_qss, ui_font
 
 
 class DefaultPlayerDialog(QDialog):
@@ -53,12 +53,8 @@ class DefaultPlayerDialog(QDialog):
                 font-weight: 600;
             }
             QPushButton:hover { background-color: rgba(255, 255, 255, 28); }
-            QPushButton#PrimaryBtn {
-                background-color: #2563EB;
-                border: 1px solid #60A5FA;
-            }
-            QPushButton#PrimaryBtn:hover { background-color: #3B82F6; }
             """
+            + main_button_qss("QPushButton#PrimaryBtn")
         )
 
         root = QVBoxLayout(self)

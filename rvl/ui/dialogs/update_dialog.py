@@ -29,7 +29,7 @@ from rvl.engine.updater import (
     is_newer_version,
     launch_installer_and_prepare_restart,
 )
-from rvl.ui.tokens import ui_font
+from rvl.ui.tokens import main_button_qss, ui_font
 
 
 class UpdateDialog(QDialog):
@@ -87,9 +87,8 @@ class UpdateDialog(QDialog):
             }
             QPushButton:hover { background-color: rgba(255, 255, 255, 28); }
             QPushButton:disabled { color: rgba(255, 255, 255, 90); }
-            QPushButton#PrimaryBtn { background-color: #2563EB; border: 1px solid #60A5FA; }
-            QPushButton#PrimaryBtn:hover { background-color: #3B82F6; }
             """
+            + main_button_qss("QPushButton#PrimaryBtn")
         )
 
         root = QVBoxLayout(self)

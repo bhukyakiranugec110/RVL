@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,6 +26,8 @@ from rvl.engine.default_player import (
     get_default_player_status,
     summarize_registered_extensions,
 )
+from rvl.engine.dll_loader import get_resource_path
+from rvl.engine.win32_shell import window_corner_radius
 from rvl.ui import frost
 from rvl.ui.dialogs.default_player_dialog import DefaultPlayerDialog
 from rvl.ui.main_window import MainWindow
@@ -370,6 +373,28 @@ def test_accent_and_glass_reach_the_tokens() -> None:
         assert glass_alpha(160) == 160 and accent_ink("#FBBF24") != "#FFFFFF"
     finally:
         set_look_choices("", 30)
+
+
+def test_open_windows_follow_a_new_highlight_color(win) -> None:
+    """The main button, the ticks and the Quick panel's corners match the look while the windows are open."""
+    for style in ("windows", "ios"):
+        win._set_app_style(style)
+        win._set_accent_color("")
+        win.open_effects_dialog(1)
+        dlg = getattr(win._effects_dialog, "_backing_dlg", win._effects_dialog)
+        assert "#2563EB" in dlg.btn_save_audio.styleSheet()
+        win._set_accent_color("#34D399")
+        assert "#34D399" in dlg.btn_save_audio.styleSheet()
+        win._effects_dialog.close()
+        win.toggle_quick_effects()
+        quick = win._quick_effects
+        if sys.platform == "win32":
+            radius = window_corner_radius(int(quick.winId()))
+            assert radius == round(quick._tokens.dialog_radius * quick.devicePixelRatioF())
+        quick.hide()
+    assert "check_" in QApplication.instance().styleSheet()
+    for name in ("check_white.png", "check_dark.png"):
+        assert get_resource_path("assets", "icons", name).is_file()
 
 
 def test_default_player_helpers_and_dialog() -> None:

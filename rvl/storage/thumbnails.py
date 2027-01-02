@@ -193,6 +193,14 @@ class WorkerSignals(QObject):
     finished = Signal()
 
 
+def _tell(signals: WorkerSignals, name: str, *args) -> None:
+    """Report progress; RVL may have been closed while the picture was still being made."""
+    try:
+        getattr(signals, name).emit(*args)
+    except RuntimeError:
+        pass
+
+
 class LibraryScanWorker(QRunnable):
     """Background worker scanning watched folders, probing metadata, and caching thumbnails/sprites."""
 
@@ -244,7 +252,7 @@ class LibraryScanWorker(QRunnable):
             if self.cancel_event.is_set():
                 break
             path_str = str(fp)
-            self.signals.progress.emit(idx - 1, total, fp.name)
+            _tell(self.signals, "progress", idx - 1, total, fp.name)
             try:
                 st = fp.stat()
             except OSError:
@@ -319,13 +327,13 @@ class LibraryScanWorker(QRunnable):
                 genre=str(info.get("genre") or ""),
                 has_lyrics=bool(info.get("has_lyrics", False)),
             )
-            self.signals.item_ready.emit(path_str)
+            _tell(self.signals, "item_ready", path_str)
 
         for f in folders:
             if not self.cancel_event.is_set():
                 self.db.mark_folder_scanned(int(f["id"]))
-        self.signals.progress.emit(total, total, "Done")
-        self.signals.finished.emit()
+        _tell(self.signals, "progress", total, total, "Done")
+        _tell(self.signals, "finished")
 
 
 class SingleSpriteWorker(QRunnable):
@@ -341,7 +349,7 @@ class SingleSpriteWorker(QRunnable):
 
     def run(self) -> None:
         if self.duration <= 2.0 or not Path(self.media_path).is_file():
-            self.signals.finished.emit()
+            _tell(self.signals, "finished")
             return
         key_hash = hashlib.sha1(self.media_path.encode("utf-8")).hexdigest()[:16]
         sp_file = self.data_dir / "sprites" / f"{key_hash}.jpg"
@@ -360,5 +368,5 @@ class SingleSpriteWorker(QRunnable):
                 )
             except Exception:
                 pass
-            self.signals.item_ready.emit(str(sp_file))
-        self.signals.finished.emit()
+            _tell(self.signals, "item_ready", str(sp_file))
+        _tell(self.signals, "finished")

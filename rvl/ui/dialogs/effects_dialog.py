@@ -77,7 +77,7 @@ from rvl.engine.win32_shell import apply_overlay_dwm_backdrop, apply_rounded_win
 from rvl.ui.audiophile_page import AudiophilePage
 from rvl.ui.gpu_picture_panels import DriverUpscalePanel, HdrGradePanel, sync_hdr_only_controls
 from rvl.ui.frost import mark_frosted, paint_frosted_window
-from rvl.ui.tokens import VideoStyleTokens, resolve_video_style_tokens
+from rvl.ui.tokens import VideoStyleTokens, main_button_qss, resolve_video_style_tokens
 from rvl.ui.window_fit import fit_to_screen, make_tabs_scrollable
 
 
@@ -171,6 +171,7 @@ class EffectsDialog(QDialog):
 
     def apply_video_tokens(self, tokens: VideoStyleTokens) -> None:
         """Apply Part A Windows Acrylic/Mica glass materials without changing dialog layout."""
+        self._style_save_button()
         self._video_tokens = tokens
         self.setStyleSheet(
             f"""
@@ -1331,10 +1332,7 @@ class EffectsDialog(QDialog):
         self.btn_reset_audio.clicked.connect(self._reset_audio_effects)
         self.btn_save_audio = QPushButton("Save Audio Effects")
         self.btn_save_audio.setToolTip("Persist Equalizer, Compressor, Stereo Widener & Output settings and force-reload audio DSP live")
-        self.btn_save_audio.setStyleSheet(
-            "QPushButton { background-color: #2563EB; border: 1px solid rgba(255,255,255,95); color: #FFFFFF; font-weight: 600; padding: 5px 16px; border-radius: 6px; }"
-            "QPushButton:hover { background-color: #3B82F6; }"
-        )
+        self._style_save_button()
         self.btn_save_audio.clicked.connect(self._save_and_apply_audio_effects)
         audio_save_row.addWidget(self.lbl_audio_live_status, 1)
         audio_save_row.addWidget(self.btn_reset_audio)
@@ -1594,7 +1592,13 @@ class EffectsDialog(QDialog):
         if idx >= 0:
             cmb.setCurrentIndex(idx)
 
+    def _style_save_button(self) -> None:
+        qss = main_button_qss("QPushButton", self.config.interface.app_style, "padding: 5px 16px; border-radius: 6px;")
+        if qss != self.btn_save_audio.styleSheet():
+            self.btn_save_audio.setStyleSheet(qss)
+
     def refresh_from_config(self, tab_index: int | None = None) -> None:
+        self._style_save_button()
         if tab_index is not None:
             self.tabs.setCurrentIndex(tab_index)
         self._loading = True
