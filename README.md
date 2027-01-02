@@ -122,7 +122,7 @@ Checked in January 2027 against each project's own documentation, release notes 
 - Playback speed from 0.25× to 4× (up to 16× if enabled) with pitch correction
 
 <div align="center">
-<img src="docs/images/video-settings.png" alt="RVL video settings: HDR, tone mapping, noise reduction and upscaling" width="720">
+<img src="docs/images/video-settings.jpg" alt="RVL Effects window over a playing video, showing HDR, tone mapping and HDR grading" width="720">
 </div>
 
 ### Subtitles and offline AI
@@ -144,7 +144,7 @@ Checked in January 2027 against each project's own documentation, release notes 
 - Spectrum, waveform, vectorscope and CQT visualizations
 
 <div align="center">
-<img src="docs/images/equalizer.png" alt="RVL Effects window showing the 20-band equalizer" width="720">
+<img src="docs/images/equalizer.jpg" alt="RVL Effects window over a playing video, showing the 20-band equalizer" width="720">
 </div>
 
 ### Audiophile Mode (optional)
@@ -186,10 +186,42 @@ Bit-perfect playback needs exclusive output, full volume and no equalizer. Bluet
 
 ### Made for Windows
 
-- Dark interface with Acrylic, Mica or Frosted Glass backgrounds, plus an optional iOS-inspired style
+- Dark interface in two styles, with Frosted Glass, Acrylic or Mica. See [Make it yours](#make-it-yours)
 - Taskbar controls, Jump Lists and Windows media controls
 - Picture-in-Picture, multiple windows, Touch Mode and a command palette
 - Keyboard shortcuts and mouse actions you can change
+
+## Make it yours
+
+Pick a look and RVL keeps it. Everything here is under **Personalise** and **Defaults** in the menu.
+
+**Two styles.** A Windows style with a slim control bar, or an iOS-inspired style with floating glass controls.
+
+| Windows style | iOS-inspired style |
+| :---: | :---: |
+| <img src="docs/images/video-player.jpg" alt="RVL in the Windows style with a slim control bar" width="430"> | <img src="docs/images/video-player-ios.jpg" alt="RVL in the iOS-inspired style with floating glass controls" width="430"> |
+| <img src="docs/images/video-settings.jpg" alt="Effects window in the Windows style" width="430"> | <img src="docs/images/video-settings-ios.jpg" alt="Effects window in the iOS-inspired style" width="430"> |
+
+**Your colors and glass.** Choose a highlight color, use the one from Windows, or mix your own. Set how clear or solid the glass is, and pick Frosted Glass, Acrylic or Mica behind it. Prefer no see-through at all? Turn on solid panels.
+
+<div align="center">
+<img src="docs/images/highlight-colors.png" alt="The same control bar with blue, green, pink and gold highlight colors" width="860">
+</div>
+
+**Defaults that make sense.** One window decides how RVL opens, what happens when a video starts and ends, and how the controls behave. Changes are saved as you make them, and you can reset one area without losing the rest.
+
+| | |
+| :---: | :---: |
+| <img src="docs/images/defaults.jpg" alt="Defaults window: how RVL opens" width="430"><br>How RVL opens | <img src="docs/images/defaults-look.jpg" alt="Defaults window: style, backdrop, highlight color and glass" width="430"><br>Look |
+| <img src="docs/images/defaults-controls.jpg" alt="Defaults window: skip length, volume step, touch mode and shortcuts" width="430"><br>Controls | <img src="docs/images/defaults-setups.jpg" alt="Defaults window: saved setups for movies, music and late evenings" width="430"><br>Your own setups |
+
+**Setups.** Save your picture, sound, subtitle and look settings under a name, such as "Movie night" or "Late evening", and switch with one click.
+
+**Quick Effects.** A small card with the everyday picture, sound and sync controls that stays out of the way while you watch.
+
+<div align="center">
+<img src="docs/images/quick-effects.jpg" alt="Quick Effects card over a playing video" width="720">
+</div>
 
 ## Offline AI subtitles
 
@@ -217,7 +249,7 @@ RVL has no telemetry and does not play internet streams. It can open files from 
 
 ## Keyboard shortcuts
 
-All of these can be changed in **Preferences**.
+All of these can be changed in **Preferences**, and the skip length and volume step in **Defaults**.
 
 | Playback | | View and tools | |
 | --- | --- | --- | --- |
@@ -268,6 +300,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_release.ps1
 ## Support
 
 Found a bug or have an idea? [Open an issue](https://github.com/bhukyakiranugec110/RVL/issues) or email [rvlmediaplayer@gmail.com](mailto:rvlmediaplayer@gmail.com). For bugs, please include your RVL and Windows versions, your graphics card, and the steps to reproduce the problem.
+
+Found a security problem? Please report it privately, as described in the [security policy](SECURITY.md). Want to help with code, ideas or testing? See [Contributing](CONTRIBUTING.md).
 
 ## License and credits
 
