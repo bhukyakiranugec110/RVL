@@ -9,6 +9,9 @@ updates:
     groups:
       python-packages:
         patterns: ["*"]
+    ignore:
+      - dependency-name: tokenizers  # faster-whisper 1.2 needs a version below 1
+        versions: [">=1"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
